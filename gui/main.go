@@ -25,6 +25,7 @@ import (
 	fynetool "fyne.io/fyne/v2/widget"
 	"github.com/2xxn/cli-drunkdeer/driver"
 	kbwidget "github.com/2xxn/cli-drunkdeer/gui/widget"
+	"github.com/2xxn/cli-drunkdeer/internal/drunkdeer"
 	"github.com/2xxn/cli-drunkdeer/internal/profiles"
 )
 
@@ -400,8 +401,24 @@ func newIntSlider(opts intSliderOpts) (sl *fynetool.Slider, entry *fynetool.Entr
 	return
 }
 
+func supportedModel(model string) bool {
+	switch model {
+	case driver.KEYBOARD_G60, driver.KEYBOARD_G65, driver.KEYBOARD_G75, driver.KEYBOARD_A75:
+		return true
+	default:
+		return false
+	}
+}
+
 func Run() {
 	checkDisplay()
+
+	modelFlag := flag.String("model", "", "override the detected keyboard model (G60, G65, G75, A75)")
+	flag.Parse()
+	detectedModel, err := drunkdeer.ConnectedKeyboardModel()
+	if err != nil {
+		log.Printf("Error detecting keyboard model: %v", err)
+	}
 
 	a := app.NewWithID("drunkdeer-config")
 
@@ -411,17 +428,6 @@ func Run() {
 	}
 
 	w := a.NewWindow("DrunkDeer Config")
-
-	modelFlag := flag.String("model", driver.KEYBOARD_G60, "keyboard model (G60, G65, G75, A75)")
-	flag.Parse()
-	model := *modelFlag
-	switch model {
-	case driver.KEYBOARD_G60, driver.KEYBOARD_G65, driver.KEYBOARD_G75, driver.KEYBOARD_A75:
-	default:
-		log.Printf("Unknown model %s, falling back to %s", model, driver.KEYBOARD_G60)
-		model = driver.KEYBOARD_G60
-	}
-	log.Printf("Using keyboard model: %s", model)
 
 	dir, err := profiles.Dir()
 	if err != nil {
@@ -436,11 +442,42 @@ func Run() {
 	currentProfile := profileNames[0]
 	profilePath := filepath.Join(dir, currentProfile+".json")
 	profile, err := loadProfile(profilePath)
+	model := detectedModel
+	if *modelFlag != "" {
+		if override := strings.ToUpper(*modelFlag); supportedModel(override) {
+			model = override
+		} else {
+			log.Printf("Unknown model override %q; using automatic selection", *modelFlag)
+		}
+	}
+	if model == "" {
+		model = driver.KEYBOARD_G60
+		if profile != nil && supportedModel(profile.Model) {
+			model = profile.Model
+		}
+	}
+	log.Printf("Using keyboard model: %s", model)
+	canWriteKeyboard := detectedModel == model
+	startingUp := true
 	if err != nil {
 		log.Printf("No existing profile, using defaults: %v", err)
 		profile = defaultProfile(model)
 	}
-	initialModel := profile.Model
+	if profile.Model != "" && profile.Model != model {
+		for _, name := range profileNames[1:] {
+			candidate, err := loadProfile(filepath.Join(dir, name+".json"))
+			if err == nil && (candidate.Model == model || candidate.Model == "") {
+				currentProfile, profile = name, candidate
+				break
+			}
+		}
+	}
+	initialMismatch := profile.Model != "" && profile.Model != model
+	if initialMismatch {
+		profile = defaultProfile(model)
+	} else if profile.Model == "" {
+		profile.Model = model
+	}
 
 	kb := kbwidget.NewKeyboardWidget(model)
 	applyKeyboardColors(kb, profile, model)
@@ -514,6 +551,9 @@ func Run() {
 		max:     10,
 		onChanged: func(v int) {
 			profile.Light.Brightness = v - 1
+			if !canWriteKeyboard || startingUp {
+				return
+			}
 			brTimer = startDebounce(brTimer, 500*time.Millisecond, func() {
 				if out, err := selfExec("set", "light", "brightness", strconv.Itoa(v-1)); err != nil {
 					log.Printf("Error setting light brightness: %v\n%s", err, out)
@@ -530,6 +570,9 @@ func Run() {
 		max:     10,
 		onChanged: func(v int) {
 			profile.Light.Speed = v - 1
+			if !canWriteKeyboard || startingUp {
+				return
+			}
 			spTimer = startDebounce(spTimer, 500*time.Millisecond, func() {
 				if out, err := selfExec("set", "light", "speed", strconv.Itoa(v-1)); err != nil {
 					log.Printf("Error setting light speed: %v\n%s", err, out)
@@ -680,7 +723,6 @@ func Run() {
 	var updateColorSelectState func()
 	var remapActive bool
 
-	var startingUp = true
 	var updatingColorSelect bool
 
 	sequenceSelect := fynetool.NewSelect(sequenceLabels, func(label string) {
@@ -694,7 +736,7 @@ func Run() {
 		}
 		applyKeyboardColors(kb, profile, model)
 		updateColorBtnState()
-		if !startingUp {
+		if canWriteKeyboard && !startingUp {
 			go func() {
 				if out, err := selfExec("set", "light", "sequence", strconv.Itoa(seq)); err != nil {
 					log.Printf("Error setting light sequence: %v\n%s", err, out)
@@ -744,7 +786,7 @@ func Run() {
 			}
 		}
 		applyKeyboardColors(kb, profile, model)
-		if !updatingColorSelect {
+		if canWriteKeyboard && !startingUp && !updatingColorSelect {
 			if out, err := selfExec("set", "light", "colorIndex", strconv.Itoa(profile.Light.ColorIndex)); err != nil {
 				log.Printf("Error setting light color index: %v\n%s", err, out)
 			}
@@ -818,11 +860,10 @@ func Run() {
 
 	modelMismatchLabel := canvas.NewText("Keyboard model mismatch", color.RGBA{0xff, 0xff, 0x00, 0xff})
 	modelMismatchLabel.Hidden = true
-	noKeyboardLabel := canvas.NewText("No keyboard detected", color.RGBA{0xff, 0x65, 0x00, 0xff})
-	noKeyboardLabel.Hidden = true
-
-	if initialModel != "" && initialModel != model {
-		profile = defaultProfile(model)
+	connectionLabel := canvas.NewText("No keyboard detected", color.RGBA{0xff, 0x65, 0x00, 0xff})
+	connectionLabel.Hidden = canWriteKeyboard
+	if detectedModel != "" && !canWriteKeyboard {
+		connectionLabel.Text = fmt.Sprintf("Connected: %s (editing %s)", detectedModel, model)
 	}
 	closeBtn := fynetool.NewButton("Close", func() {
 		w.Close()
@@ -836,7 +877,6 @@ func Run() {
 	var selecting bool
 	var profileSelect *fynetool.Select
 	var setMismatchUI func(bool)
-	var setNoKeyboardUI func(bool)
 	var rtCheck, turboCheck *fynetool.Check
 	var turboHexUpdating bool
 	var turboTimer *time.Timer
@@ -946,6 +986,7 @@ func Run() {
 			setMismatchUI(true)
 			p = defaultProfile(model)
 		} else {
+			p.Model = model
 			setMismatchUI(false)
 		}
 		*profile = *p
@@ -989,6 +1030,9 @@ func Run() {
 		}
 		profile.Light.TurboColor = s
 		applyKeyboardColors(kb, profile, model)
+		if !canWriteKeyboard || startingUp {
+			return
+		}
 		turboTimer = startDebounce(turboTimer, 500*time.Millisecond, func() {
 			matched, _ := regexp.MatchString("^#[0-9a-fA-F]{6}$", s)
 			if matched {
@@ -1012,6 +1056,9 @@ func Run() {
 			turboHexEntry.Enable()
 		} else {
 			turboHexEntry.Disable()
+		}
+		if !canWriteKeyboard || startingUp {
+			return
 		}
 		val := "false"
 		if checked {
@@ -1190,7 +1237,7 @@ func Run() {
 
 	disableWidgets := func(dis bool) {
 		widgets := []fyne.Disableable{
-			profileSelect, apply, saveBtn, deleteBtn,
+			saveBtn, deleteBtn,
 			colorBtn, colorIndexSelect,
 			actuationSlider, actuationValue,
 			rtDownSlider, rtDownValue, rtUpSlider, rtUpValue,
@@ -1214,19 +1261,21 @@ func Run() {
 	setMismatchUI = func(mismatch bool) {
 		modelMismatchLabel.Hidden = !mismatch
 		disableWidgets(mismatch)
-	}
-	setNoKeyboardUI = func(nokey bool) {
-		noKeyboardLabel.Hidden = !nokey
-		if nokey {
-			modelMismatchLabel.Hidden = true
+		if mismatch || !canWriteKeyboard {
+			apply.Disable()
+		} else {
+			apply.Enable()
 		}
-		disableWidgets(!nokey)
 	}
-	if initialModel != "" && initialModel != model {
+	if initialMismatch {
 		setMismatchUI(true)
+	} else if !canWriteKeyboard {
+		apply.Disable()
 	}
+	selecting = true
 	profileSelect.SetSelected(currentProfile)
-	topBar := container.NewBorder(nil, nil, container.NewHBox(profileSelect, deleteBtn, rtCheck, turboCheck, turboHexWrapped, remapRadio, remapBtn), container.NewVBox(modelMismatchLabel, noKeyboardLabel))
+	selecting = false
+	topBar := container.NewBorder(nil, nil, container.NewHBox(profileSelect, deleteBtn, rtCheck, turboCheck, turboHexWrapped, remapRadio, remapBtn), container.NewVBox(modelMismatchLabel, connectionLabel))
 
 	kbCentered := container.NewCenter(
 		container.NewVBox(
@@ -1252,13 +1301,6 @@ func Run() {
 		kb.MinSize().Height+pad+butH+float32(60),
 	))
 	w.CenterOnScreen()
-	out, err := selfExec("--list")
-	if err != nil || strings.Contains(string(out), "No devices found") {
-		model = driver.KEYBOARD_A75
-		kb.SetModel(model)
-		profile = defaultProfile(model)
-		setNoKeyboardUI(true)
-	}
 	w.ShowAndRun()
 }
 

@@ -29,8 +29,8 @@ func (d *DrunkDeerController) SendCustomColorData(colors map[int][3]byte, bright
 	const chunkSize = COLORS_PER_PACKET * BYTES_PER_KEY
 
 	model := KEYBOARD_G60
-	if d.identity != nil {
-		model = d.identity.KeyboardModel
+	if identity := d.identity.Load(); identity != nil {
+		model = identity.KeyboardModel
 	}
 
 	var flat []byte

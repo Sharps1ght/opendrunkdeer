@@ -97,7 +97,33 @@ func grabDeviceIdentity(deviceInfo *hid.DeviceInfo) (*driver.DDKeyboardIdentity,
 	defer device.Close()
 
 	controller := driver.NewDrunkDeerController(device)
-	return controller.GetIdentity(), nil
+	defer controller.Close()
+	identity := controller.GetIdentity()
+	if identity == nil {
+		return nil, fmt.Errorf("keyboard did not respond to the identity request")
+	}
+	if identity.KeyboardModel == "" {
+		return nil, fmt.Errorf("unsupported keyboard model")
+	}
+	return identity, nil
+}
+
+// ConnectedKeyboardModel probes the same device that the CLI targets by default.
+func ConnectedKeyboardModel() (string, error) {
+	if err := hid.Init(); err != nil {
+		return "", err
+	}
+	defer hid.Exit()
+
+	devices := FindDrunkDeerDevices()
+	if len(devices) == 0 {
+		return "", nil
+	}
+	identity, err := grabDeviceIdentity(&devices[0])
+	if err != nil {
+		return "", err
+	}
+	return identity.KeyboardModel, nil
 }
 
 func (a *App) getConfig(loadPath string) *Config {

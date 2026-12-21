@@ -8,6 +8,7 @@ keyboardComm.js
 *.dll
 *.so
 *.dylib
+nvim.log
 
 # Test binary, built with `go test -c`
 *.test

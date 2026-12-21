@@ -56,7 +56,7 @@ drunkdeer profiles                  			# list saved profiles
 drunkdeer load <MyProfile>          			# load a profile
 drunkdeer import path/to/config.json			# import a config
 drunkdeer gui                       			# launch the graphical configurator
-drunkdeer gui -model G60/G70/G75/A75			# GUI with a specific keyboard model
+drunkdeer gui -model G60/G65/G75/A75			# override automatic model detection
 drunkdeer set <section> <subsection> <value>    # apply a setting according to .json (e.g. 'drunkdeer set light sequence 19)
 ```
 

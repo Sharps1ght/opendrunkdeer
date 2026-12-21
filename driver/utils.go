@@ -65,8 +65,7 @@ func DetectKeyboardModel(modelBytes []byte) (string, int) { // Model and type
 		}
 	}
 
-	// Default to A75 if no match found
-	return KEYBOARD_A75, 75
+	return "", 0
 }
 
 func GetIndexByKey(key string, model string) int {

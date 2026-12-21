@@ -2,6 +2,7 @@ package driver
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/sstallion/go-hid"
 )
@@ -20,7 +21,7 @@ var reportPool = sync.Pool{
 
 type DrunkDeerController struct {
 	device   *hid.Device
-	identity *DDKeyboardIdentity
+	identity atomic.Pointer[DDKeyboardIdentity]
 	identSig chan struct{}
 
 	actuations  []byte
@@ -41,8 +42,8 @@ type DrunkDeerController struct {
 
 	Light *DDLight
 
-	shouldClose bool
-	closeOnce   sync.Once
+	stop      chan struct{}
+	closeOnce sync.Once
 }
 
 type DDPacket struct {

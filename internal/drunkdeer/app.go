@@ -59,7 +59,11 @@ func (a *App) setupDevice() {
 	}
 
 	a.controller = driver.NewDrunkDeerController(a.device)
-	a.controller.GetIdentity()
+	identity := a.controller.GetIdentity()
+	if identity == nil || identity.KeyboardModel == "" {
+		a.cleanup()
+		handleError("Error reading keyboard identity", fmt.Errorf("no response or unsupported keyboard model"))
+	}
 	DEBUG("Created controller")
 
 	if debug {
@@ -86,14 +90,14 @@ func (a *App) sendLEDReport(p []byte) {
 }
 
 func (a *App) cleanup() {
+	if a.controller != nil {
+		a.controller.Close()
+	}
 	if a.device != nil {
 		a.device.Close()
 	}
 	if a.ledDevice != nil {
 		a.ledDevice.Close()
-	}
-	if a.controller != nil {
-		a.controller.Close()
 	}
 }
 

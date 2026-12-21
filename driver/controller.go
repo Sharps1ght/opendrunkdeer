@@ -11,7 +11,7 @@ import (
 )
 
 func (d *DrunkDeerController) GetIdentity() *DDKeyboardIdentity {
-	if d.identity == nil {
+	if d.identity.Load() == nil {
 		d.SendIdentity()
 		select {
 		case <-d.identSig:
@@ -19,7 +19,7 @@ func (d *DrunkDeerController) GetIdentity() *DDKeyboardIdentity {
 		}
 	}
 
-	return d.identity
+	return d.identity.Load()
 }
 
 func (d *DrunkDeerController) GetActuations() []byte {
@@ -109,8 +109,8 @@ func (d *DrunkDeerController) LoadUpstrokes(upstrokes []byte) {
 // #region Modifiers
 func (d *DrunkDeerController) ModifyActuationsByNames(names []string, actuations byte) {
 	model := KEYBOARD_A75
-	if d.identity != nil {
-		model = d.identity.KeyboardModel
+	if identity := d.identity.Load(); identity != nil {
+		model = identity.KeyboardModel
 	}
 	for _, name := range names {
 		index := GetIndexByKey(name, model)
@@ -169,10 +169,8 @@ func (d *DrunkDeerController) WriteDefaults() {
 func (d *DrunkDeerController) Close() error {
 	var closeErr error
 	d.closeOnce.Do(func() {
-		d.shouldClose = true
-
+		close(d.stop)
 		close(d.packetQueue)
-		close(d.packetChan)
 
 		done := make(chan struct{})
 		go func() {
@@ -195,6 +193,7 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 		remapAck:    make(chan struct{}, 1),
 		packetChan:  make(chan DDPacket),
 		packetQueue: make(chan []byte, 10),
+		stop:        make(chan struct{}),
 		Light:       &DDLight{},
 	}
 
@@ -208,16 +207,18 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 		controller.upstrokes[i] = 0x00
 	}
 
+	controller.wg.Add(3)
 	go controller.drunkDeerMessageReceiver()
-	controller.wg.Add(1)
 
 	// Start a goroutine to read from the device and send packets to the channel
 	go func() {
 		defer controller.wg.Done()
-		defer func() { recover() }()
+		defer close(controller.packetChan)
 		for {
-			if controller.shouldClose {
-				return // Exit when shouldClose is set
+			select {
+			case <-controller.stop:
+				return
+			default:
 			}
 
 			buf := make([]byte, 64)
@@ -243,38 +244,26 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 				}
 				select {
 				case controller.packetChan <- packet:
-				case <-time.After(100 * time.Millisecond):
+				case <-controller.stop:
+					return
 				}
 			}
 		}
 	}()
-	controller.wg.Add(1)
-
 	go controller.drunkDeerReporter()
-	controller.wg.Add(1)
 
 	return controller
 }
 
 func (d *DrunkDeerController) drunkDeerReporter() {
 	defer d.wg.Done()
-	for {
-		select {
-		case p, ok := <-d.packetQueue:
-			if !ok {
-				return
-			}
-			if err := d.sendReport(p); err != nil && d.writeErr == nil {
-				d.writeErr = err
-			}
-			packetPool.Put(p)
-			time.Sleep(5 * time.Millisecond)
-			d.packetWg.Done()
-		case <-time.After(100 * time.Millisecond):
-			if d.shouldClose {
-				return
-			}
+	for p := range d.packetQueue {
+		if err := d.sendReport(p); err != nil && d.writeErr == nil {
+			d.writeErr = err
 		}
+		packetPool.Put(p)
+		time.Sleep(5 * time.Millisecond)
+		d.packetWg.Done()
 	}
 }
 
@@ -322,7 +311,7 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 				RapidTrigger:    p.Data[15] != 0,
 				Turbo:           p.Data[14] != 0,
 			}
-			d.identity = &ident
+			d.identity.Store(&ident)
 			select {
 			case d.identSig <- struct{}{}:
 			default:
