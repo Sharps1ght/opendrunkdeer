@@ -9,6 +9,7 @@ keyboardComm.js
 *.so
 *.dylib
 nvim.log
+checklist.md
 
 # Test binary, built with `go test -c`
 *.test
