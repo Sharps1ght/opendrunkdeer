@@ -30,19 +30,6 @@ func (a *App) parseArgs() {
 	debug = a.args.Debug
 }
 
-func (a *App) setupProfilePath() {
-	if a.profilePath[0] == '~' {
-		homeDir, err := os.UserHomeDir()
-		handleError("Error getting home directory", err)
-
-		a.profilePath = homeDir + a.profilePath[1:]
-	}
-
-	if err := os.MkdirAll(a.profilePath, 0755); err != nil {
-		handleError("Error creating profile directory", err)
-	}
-}
-
 func (a *App) setupDevice() {
 	var err error
 
@@ -157,7 +144,7 @@ func (a *App) handleLoadProfile() {
 	DEBUG("applySettings: %v", time.Since(t1))
 	t2 := time.Now()
 
-	a.applyRemap(config)
+	handleError("Profile not fully applied", a.applyRemap(config))
 	DEBUG("applyRemap: %v", time.Since(t2))
 
 	color.White("Loaded %s%s%s",
@@ -306,30 +293,24 @@ func (a *App) applySettings(config *Config, actuations, downstrokes, upstrokes [
 	}
 }
 
-func (a *App) applyRemap(config *Config) {
+func (a *App) applyRemap(config *Config) error {
 	model := a.controller.GetIdentity().KeyboardModel
 
-	a.controller.SendClearRTPData()
-	a.controller.Flush()
-	time.Sleep(20 * time.Millisecond)
 	layers := []struct {
 		layer    byte
 		entries  map[string]string
 		defaults map[int]string
 	}{
-		{1, config.Remap.Default, nil},
-		{2, config.Remap.Fn, nil},
+		{1, config.Remap.Default, driver.DefaultBaseActions(model)},
+		{2, config.Remap.Fn, driver.DefaultFnActions(model)},
 		{3, config.Remap.Menu, driver.DefaultMenuActions(model)},
 	}
 
 	for _, l := range layers {
-		if l.layer == 2 {
-			continue // TEMP: skip Fn layer to test if layer 3 works independently
-		}
 		keys := make(map[int]*driver.RemapKey)
 
 		for idx, defAction := range l.defaults {
-			if rk, ok := driver.GetRemapAction(defAction); ok {
+			if rk, ok := driver.GetDefaultRemapAction(defAction); ok {
 				keys[idx] = &rk
 			}
 		}
@@ -353,11 +334,12 @@ func (a *App) applyRemap(config *Config) {
 			DEBUG("Remap: %s(%d) -> %s (cmd=%02x code=%02x type=%d)", physKey, idx, action, rk.KeyCmd, rk.KeyCode, rk.KeyType)
 		}
 
-		if len(keys) > 0 {
-			a.controller.SendRemapData(keys, l.layer)
+		// Send even an empty layer so the previous profile's mappings can be replaced.
+		if err := a.controller.SendRemapData(keys, l.layer); err != nil {
+			return err
 		}
 	}
-	a.controller.Flush()
+	return nil
 }
 
 func (a *App) loadSetState() *Config {
@@ -713,8 +695,7 @@ func (a *App) handleSet() {
 			}
 			keys[idx] = &rk
 		}
-		a.controller.SendRemapData(keys, 1)
-		a.controller.Flush()
+		handleError("Remap failed", a.controller.SendRemapData(keys, 1))
 		color.HiGreen("Remap %s -> %s", key, values[0])
 
 	default:

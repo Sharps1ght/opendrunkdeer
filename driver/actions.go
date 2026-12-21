@@ -344,6 +344,21 @@ func GetRemapAction(name string) (RemapKey, bool) {
 	return k, ok
 }
 
+func GetDefaultRemapAction(name string) (RemapKey, bool) {
+	// Factory layer switches use command-only entries; picker assignments use a modifier value.
+	switch name {
+	case KeyFn1:
+		return RemapKey{KeyCmd: 0xFF, KeyType: 3}, true
+	case KeyFn2:
+		return RemapKey{KeyCmd: 0xFE, KeyType: 3}, true
+	default:
+		return GetRemapAction(name)
+	}
+}
+
 func GetRemapIndexByKey(key string, model string) int {
+	if model == KEYBOARD_A75 && key == KeyEnd {
+		return 100
+	}
 	return GetLayout(model).IndexOf(key)
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/2xxn/cli-drunkdeer/internal/profiles"
 	"github.com/fatih/color"
 )
 
@@ -167,24 +168,20 @@ func (a *App) showImportSuccess(fileName, path string) {
 }
 
 func (a *App) displayProfiles() {
-	profiles, err := os.ReadDir(a.profilePath)
+	names, err := profiles.Names(a.profilePath)
 	if err != nil {
 		color.HiRed("Error reading profile directory: %v", err)
 		os.Exit(1)
 	}
 
-	if len(profiles) == 0 {
+	if len(names) == 0 {
 		color.HiRed("No profiles found")
 		os.Exit(0)
 	}
 
 	color.HiGreen("Available profiles:")
-	for _, profile := range profiles {
-		if profile.IsDir() {
-			continue
-		}
-		profileName := strings.TrimSuffix(profile.Name(), ".json")
-		color.White("%s", profileName)
+	for _, name := range names {
+		color.White("%s", name)
 	}
 	os.Exit(0)
 }

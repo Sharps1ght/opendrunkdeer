@@ -1,5 +1,10 @@
 package driver
 
+import (
+	"fmt"
+	"time"
+)
+
 func (d *DrunkDeerController) SendIdentity() {
 	report := BuildIdentity()
 	d.QueuePacket(report)
@@ -81,11 +86,40 @@ func (d *DrunkDeerController) SendClearRTPData() {
 	d.QueuePacket([]byte{0xAA, 0x00, 0x01})
 }
 
-func (d *DrunkDeerController) SendRemapData(keys map[int]*RemapKey, layer byte) {
+func (d *DrunkDeerController) SendRemapData(keys map[int]*RemapKey, layer byte) error {
+	// Keep the queue idle while a remap is in flight. The beta driver uses
+	// the command header for acknowledgment, so only one chunk can be pending.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.packetWg.Wait()
+	if d.writeErr != nil {
+		return fmt.Errorf("cannot start remap after a failed write: %w", d.writeErr)
+	}
+	err := sendRemapLayer(keys, layer, d.sendReport, d.remapAck, 2*time.Second)
+	if err != nil {
+		// A late reply must not be used by another transfer on this connection.
+		d.writeErr = err
+	}
+	return err
+}
+
+func sendRemapLayer(keys map[int]*RemapKey, layer byte, send func([]byte) error, ack <-chan struct{}, timeout time.Duration) error {
 	for chunk := byte(1); chunk <= 14; chunk++ {
 		report := BuildRemapChunk(layer, chunk, keys)
-		d.QueuePacket(report)
+		select {
+		case <-ack: // discard an unsolicited reply
+		default:
+		}
+		if err := send(report); err != nil {
+			return fmt.Errorf("layer %d chunk %d/14: %w", layer, chunk, err)
+		}
+		select {
+		case <-ack:
+		case <-time.After(timeout):
+			return fmt.Errorf("layer %d chunk %d/14: keyboard acknowledgment timed out", layer, chunk)
+		}
 	}
+	return nil
 }
 
 func (d *DrunkDeerController) QueuePacket(p []byte) {

@@ -1,14 +1,8 @@
 package drunkdeer
 
 import (
-	"time"
-
+	"github.com/2xxn/cli-drunkdeer/internal/profiles"
 	"github.com/sstallion/go-hid"
-)
-
-const (
-	defaultProfilePath        = "~/.config/drunkdeer"
-	defaultWaitPerInstruction = 100 * time.Millisecond
 )
 
 var debug = false
@@ -17,10 +11,12 @@ func Run() {
 	hid.Init()
 	defer hid.Exit()
 
-	app := &App{profilePath: defaultProfilePath}
+	app := &App{}
 
 	app.parseArgs()
-	app.setupProfilePath()
+	dir, err := profiles.Dir()
+	handleError("Error locating profile directory", err)
+	app.profilePath = dir
 	app.handleArgs()
 	app.setupDevice()
 

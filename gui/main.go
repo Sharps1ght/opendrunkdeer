@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +25,7 @@ import (
 	fynetool "fyne.io/fyne/v2/widget"
 	"github.com/2xxn/cli-drunkdeer/driver"
 	kbwidget "github.com/2xxn/cli-drunkdeer/gui/widget"
+	"github.com/2xxn/cli-drunkdeer/internal/profiles"
 )
 
 func udevHint(err error) error {
@@ -54,7 +54,7 @@ func selfExecInteractive(args ...string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return udevHint(err)
+		return fmt.Errorf("Profile not fully applied. Check the terminal for details: %w", err)
 	}
 	return nil
 }
@@ -94,14 +94,6 @@ type Profile struct {
 	Remap            RemapProfile        `json:"remap,omitempty"`
 }
 
-func configDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		log.Fatalf("Error getting home directory: %v", err)
-	}
-	return filepath.Join(home, ".config", "drunkdeer")
-}
-
 func loadProfile(path string) (*Profile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -126,25 +118,10 @@ func saveProfile(path string, p *Profile) error {
 }
 
 func scanProfiles(dir string) []string {
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil
-	}
-	entries, err := os.ReadDir(dir)
+	names, err := profiles.Names(dir)
 	if err != nil {
-		return nil
+		log.Printf("Error reading profile directory: %v", err)
 	}
-	var names []string
-	for _, e := range entries {
-		name := e.Name()
-		if !e.IsDir() && strings.HasSuffix(name, ".json") {
-			base := strings.TrimSuffix(name, ".json")
-			if strings.HasPrefix(base, ".") {
-				continue
-			}
-			names = append(names, base)
-		}
-	}
-	sort.Strings(names)
 	return names
 }
 
@@ -301,16 +278,13 @@ func applyKeyboardColors(kb *kbwidget.KeyboardWidget, profile *Profile, model st
 	}
 }
 
-func applyProfileToKeyboard(profile *Profile, model string, dir string) {
+func applyProfileToKeyboard(profile *Profile, dir string) error {
 	tmpPath := filepath.Join(dir, ".gui-apply.json")
 	if err := saveProfile(tmpPath, profile); err != nil {
-		log.Printf("Error writing temp profile: %v", err)
-		return
+		return fmt.Errorf("writing temporary profile: %w", err)
 	}
-	if err := selfExecInteractive("--debug", "load", tmpPath); err != nil {
-		log.Printf("Error applying profile: %v", err)
-	}
-	os.Remove(tmpPath)
+	defer os.Remove(tmpPath)
+	return selfExecInteractive("--debug", "load", tmpPath)
 }
 
 type floatSliderOpts struct {
@@ -449,8 +423,10 @@ func Run() {
 	}
 	log.Printf("Using keyboard model: %s", model)
 
-	dir := configDir()
-	os.MkdirAll(dir, 0755)
+	dir, err := profiles.Dir()
+	if err != nil {
+		log.Fatalf("Error locating profile directory: %v", err)
+	}
 
 	profileNames := scanProfiles(dir)
 	if len(profileNames) == 0 {
@@ -830,7 +806,9 @@ func Run() {
 	})
 
 	apply := fynetool.NewButton("Apply", func() {
-		applyProfileToKeyboard(profile, model, dir)
+		if err := applyProfileToKeyboard(profile, dir); err != nil {
+			dialog.ShowError(err, w)
+		}
 	})
 	saveBtn := fynetool.NewButton("Save", func() {
 		if err := saveProfile(filepath.Join(dir, currentProfile+".json"), profile); err != nil {

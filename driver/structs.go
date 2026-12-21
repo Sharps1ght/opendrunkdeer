@@ -36,6 +36,8 @@ type DrunkDeerController struct {
 	packetWg    sync.WaitGroup
 	packetChan  chan DDPacket
 	packetQueue chan []byte
+	remapAck    chan struct{}
+	writeErr    error // reporter's first failure; read after packetWg.Wait
 
 	Light *DDLight
 

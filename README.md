@@ -48,6 +48,8 @@ To make sure the utility works, **unplug and replug the keyboard** for the rule 
 
 ## Usage
 
+On Windows, put profile `.json` files next to `drunkdeer.exe`. The GUI and CLI look there even when launched from a different directory. On Linux, profiles are stored in `~/.config/drunkdeer`.
+
 ```bash
 drunkdeer list                      			# list connected devices
 drunkdeer profiles                  			# list saved profiles

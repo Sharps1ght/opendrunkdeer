@@ -3,6 +3,7 @@ package driver
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/fatih/color"
@@ -27,7 +28,7 @@ func (d *DrunkDeerController) GetActuations() []byte {
 	return d.actuations
 }
 
-func (d *DrunkDeerController) sendReport(p []byte) {
+func (d *DrunkDeerController) sendReport(p []byte) error {
 	d.Log("Sending report: %x", p)
 	report := reportPool.Get().([]byte)
 	report[0] = KEYBOARD_REPORT_ID
@@ -38,16 +39,21 @@ func (d *DrunkDeerController) sendReport(p []byte) {
 
 	copy(report[1:], p)
 
+	var n int
 	var err error
 	if p[0] == PACKET_TURBORT {
-		_, err = d.device.SendFeatureReport(report)
+		n, err = d.device.SendFeatureReport(report)
 	} else {
-		_, err = d.device.Write(report)
+		n, err = d.device.Write(report)
+	}
+	if err == nil && n != len(report) {
+		err = io.ErrShortWrite
 	}
 	reportPool.Put(report)
 	if err != nil {
 		d.Log("Write error: %v", err)
 	}
+	return err
 }
 
 func (d *DrunkDeerController) SetDebug(debug bool) {
@@ -186,6 +192,7 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 	controller := &DrunkDeerController{
 		device:      device,
 		identSig:    make(chan struct{}, 1),
+		remapAck:    make(chan struct{}, 1),
 		packetChan:  make(chan DDPacket),
 		packetQueue: make(chan []byte, 10),
 		Light:       &DDLight{},
@@ -222,7 +229,7 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 				return // Exit if reading fails
 			}
 
-			if n > 0 {
+			if n >= 2 {
 				if buf[0] != KEYBOARD_REPORT_ID {
 					if controller.debug {
 						fmt.Printf(color.HiYellowString("[DEBUG ALT REPORT ID 0x%02x] %x\n"), buf[0], buf[1:n])
@@ -257,10 +264,12 @@ func (d *DrunkDeerController) drunkDeerReporter() {
 			if !ok {
 				return
 			}
-			d.sendReport(p)
+			if err := d.sendReport(p); err != nil && d.writeErr == nil {
+				d.writeErr = err
+			}
 			packetPool.Put(p)
-			d.packetWg.Done()
 			time.Sleep(5 * time.Millisecond)
+			d.packetWg.Done()
 		case <-time.After(100 * time.Millisecond):
 			if d.shouldClose {
 				return
@@ -280,7 +289,17 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 		d.Log("%d Packet received: %x", i, p.Data)
 		switch p.Packet {
 		case PACKET_IDENTITY:
-			// fmt.Printf("Identity packet received: %x\n", p.Data)
+			// A0 02 04 acknowledges a remap, while A0 02 00 identifies the device.
+			if len(p.Data) >= 2 && p.Data[0] == 2 && p.Data[1] == 4 {
+				select {
+				case d.remapAck <- struct{}{}:
+				default:
+				}
+				continue
+			}
+			if len(p.Data) < 16 {
+				continue
+			}
 			theNullByte, _ := data.ReadByte()
 			data.ReadByte()
 			modelBytes := data.Next(3)
