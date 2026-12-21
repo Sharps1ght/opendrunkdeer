@@ -1,6 +1,10 @@
+#ifndef AppVersion
+  #error "Pass the release version as /DAppVersion=<version> when compiling the installer."
+#endif
+
 [Setup]
 AppName=A CLI Tool for DrunkDeer Keyboards
-AppVersion=1.0
+AppVersion={#AppVersion}
 DefaultDirName={localappdata}\CLIDrunkDeer
 DefaultGroupName=CLIDrunkDeer
 OutputDir=.

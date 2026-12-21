@@ -12,6 +12,9 @@ import (
 	"github.com/fatih/color"
 )
 
+// Set by the Makefile for tagged builds.
+var version = "devel"
+
 func (a *App) handleArgs() {
 	if a.args.Debug {
 		debug = true
@@ -61,7 +64,7 @@ func (a *App) handleArgs() {
 }
 
 func (a *App) showVersion() {
-	fmt.Println("Version 1.0.1")
+	fmt.Println("Version", version)
 	os.Exit(0)
 }
 

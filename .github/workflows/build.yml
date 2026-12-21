@@ -10,27 +10,38 @@ on:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - display: x11
+            go_tags: ""
+          - display: wayland
+            go_tags: wayland
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version-file: go.mod
 
       - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev libxrandr-dev \
-            libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+          sudo apt-get install -y libudev-dev libgl1-mesa-dev libxrandr-dev \
+            libxinerama-dev libxcursor-dev libxi-dev libxext-dev \
+            libwayland-dev libxkbcommon-dev
 
       - name: Build
-        run: make
+        env:
+          GO_TAGS: ${{ matrix.go_tags }}
+        run: make GO_TAGS="$GO_TAGS"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: drunkdeer-linux
+          name: drunkdeer-linux-${{ matrix.display }}
           path: drunkdeer
+          if-no-files-found: error
 
   windows:
     runs-on: ubuntu-latest
@@ -39,10 +50,12 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version-file: go.mod
 
       - name: Install MinGW-w64
-        run: sudo apt-get install -y gcc-mingw-w64-x86-64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
 
       - name: Build
         run: make windows
@@ -52,6 +65,7 @@ jobs:
         with:
           name: drunkdeer-windows
           path: drunkdeer.exe
+          if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -62,7 +76,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: drunkdeer-linux
+          name: drunkdeer-linux-x11
+          path: x11
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: drunkdeer-linux-wayland
+          path: wayland
 
       - uses: actions/download-artifact@v4
         with:
@@ -70,14 +90,17 @@ jobs:
 
       - name: Package
         run: |
-          chmod +x drunkdeer
-          tar czf drunkdeer-linux-x86_64.tar.gz drunkdeer
+          chmod +x x11/drunkdeer wayland/drunkdeer
+          tar czf drunkdeer-linux-x11-x86_64.tar.gz -C x11 drunkdeer
+          tar czf drunkdeer-linux-wayland-x86_64.tar.gz -C wayland drunkdeer
           zip drunkdeer-windows-x86_64.zip drunkdeer.exe
 
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            drunkdeer-linux-x86_64.tar.gz
+            drunkdeer-linux-x11-x86_64.tar.gz
+            drunkdeer-linux-wayland-x86_64.tar.gz
             drunkdeer-windows-x86_64.zip
+          fail_on_unmatched_files: true
           generate_release_notes: true
