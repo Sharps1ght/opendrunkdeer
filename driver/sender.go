@@ -92,10 +92,13 @@ func (d *DrunkDeerController) SendRemapData(keys map[int]*RemapKey, layer byte) 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.packetWg.Wait()
+	if err := d.ReadError(); err != nil {
+		return err
+	}
 	if d.writeErr != nil {
 		return fmt.Errorf("cannot start remap after a failed write: %w", d.writeErr)
 	}
-	err := sendRemapLayer(keys, layer, d.sendReport, d.remapAck, 2*time.Second)
+	err := d.sendRemapLayer(keys, layer, d.sendReport, 2*time.Second)
 	if err != nil {
 		// A late reply must not be used by another transfer on this connection.
 		d.writeErr = err
@@ -103,18 +106,20 @@ func (d *DrunkDeerController) SendRemapData(keys map[int]*RemapKey, layer byte) 
 	return err
 }
 
-func sendRemapLayer(keys map[int]*RemapKey, layer byte, send func([]byte) error, ack <-chan struct{}, timeout time.Duration) error {
+func (d *DrunkDeerController) sendRemapLayer(keys map[int]*RemapKey, layer byte, send func([]byte) error, timeout time.Duration) error {
 	for chunk := byte(1); chunk <= 14; chunk++ {
 		report := BuildRemapChunk(layer, chunk, keys)
 		select {
-		case <-ack: // discard an unsolicited reply
+		case <-d.remapAck: // discard an unsolicited reply
 		default:
 		}
 		if err := send(report); err != nil {
 			return fmt.Errorf("layer %d chunk %d/14: %w", layer, chunk, err)
 		}
 		select {
-		case <-ack:
+		case <-d.remapAck:
+		case <-d.readFailed:
+			return fmt.Errorf("layer %d chunk %d/14: %w", layer, chunk, d.readErr)
 		case <-time.After(timeout):
 			return fmt.Errorf("layer %d chunk %d/14: keyboard acknowledgment timed out", layer, chunk)
 		}
@@ -140,9 +145,13 @@ func (d *DrunkDeerController) QueuePacket(p []byte) {
 	d.packetQueue <- packet
 }
 
-func (d *DrunkDeerController) Flush() {
+func (d *DrunkDeerController) Flush() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	d.packetWg.Wait()
+	if err := d.ReadError(); err != nil {
+		return err
+	}
+	return d.writeErr
 }

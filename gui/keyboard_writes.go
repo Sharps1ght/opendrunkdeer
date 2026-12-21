@@ -1,0 +1,83 @@
+package gui
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Keep preview scheduling responsive while a keyboard subprocess is running.
+type keyboardWrites struct {
+	run     func([]byte, ...string) error
+	device  sync.Mutex
+	mu      sync.Mutex
+	pending *time.Timer
+}
+
+func newKeyboardWrites() *keyboardWrites {
+	return &keyboardWrites{run: runKeyboardCommand}
+}
+
+func (w *keyboardWrites) preview(profile *Profile) {
+	// Snapshot on the UI thread, before the next edit mutates the color map.
+	data, err := json.Marshal(struct {
+		Model string       `json:"model"`
+		Turbo bool         `json:"turbo"`
+		Light LightProfile `json:"light"`
+	}{profile.Model, profile.Turbo, profile.Light})
+	if err != nil {
+		log.Printf("Encoding lighting preview: %v", err)
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.pending != nil {
+		w.pending.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Second, func() {
+		w.device.Lock()
+		defer w.device.Unlock()
+
+		// Stop cannot cancel a callback already waiting for the device.
+		w.mu.Lock()
+		if w.pending != timer {
+			w.mu.Unlock()
+			return
+		}
+		w.pending = nil
+		w.mu.Unlock()
+		if err := w.run(data, "preview-light"); err != nil {
+			log.Printf("Error previewing lighting: %v", err)
+		}
+	})
+	w.pending = timer
+}
+
+func (w *keyboardWrites) cancelPending() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.pending != nil {
+		w.pending.Stop()
+		w.pending = nil
+	}
+}
+
+func (w *keyboardWrites) apply(profile *Profile, dir string) error {
+	w.cancelPending()
+	w.device.Lock()
+	defer w.device.Unlock()
+	tmpPath := filepath.Join(dir, ".gui-apply.json")
+	if err := saveProfile(tmpPath, profile); err != nil {
+		return fmt.Errorf("writing temporary profile: %w", err)
+	}
+	defer os.Remove(tmpPath)
+	if err := w.run(nil, "load", tmpPath); err != nil {
+		return fmt.Errorf("Profile not fully applied. Check the terminal for details: %w", err)
+	}
+	return nil
+}

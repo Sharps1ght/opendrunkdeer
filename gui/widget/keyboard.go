@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
@@ -374,6 +375,7 @@ func optimalSizeAndWrap(label string, kw, kh int, faces map[int]font.Face) (int,
 func (k *KeyboardWidget) draw(w, h int) image.Image {
 	ld := k.layout
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	kr := 5
 
 	y := 0
 	for _, row := range ld.Rows {
@@ -407,7 +409,7 @@ func (k *KeyboardWidget) draw(w, h int) image.Image {
 				textCol = color.RGBA{0xff, 0xff, 0xff, 0xff}
 			}
 
-			drawRoundedRect(img, x, y, kw, kh, 5, keyCol)
+			drawRoundedRect(img, x, y, kw, kh, kr, keyCol, sel || hov)
 
 			label := key.Name
 			if k.remapMode != "" {
@@ -428,40 +430,57 @@ func (k *KeyboardWidget) draw(w, h int) image.Image {
 	return img
 }
 
-func drawRoundedRect(img *image.RGBA, x, y, w, h, r int, col color.Color) {
-	rr, gg, bb, aa := col.RGBA()
-	fill := color.RGBA{uint8(rr >> 8), uint8(gg >> 8), uint8(bb >> 8), uint8(aa >> 8)}
-	maxX := min(x+w, img.Bounds().Max.X)
-	maxY := min(y+h, img.Bounds().Max.Y)
-	r2 := r * r
-	w1 := w - r - 1
-	h1 := h - r - 1
-	for py := y; py < maxY; py++ {
-		for px := x; px < maxX; px++ {
-			dx := px - x
-			dy := py - y
-			if dx < r && dy < r {
-				if dx*dx+dy*dy > r2 {
-					continue
+func drawRoundedRect(img *image.RGBA, x, y, w, h, r int, col color.Color, outlined bool) {
+	const stroke = 2
+	fill := color.RGBAModel.Convert(col).(color.RGBA)
+	edge := fill
+	if outlined {
+		darken := func(c uint8) uint8 { return uint8(max(int(c)-0x40, 0)) }
+		edge = color.RGBA{darken(fill.R), darken(fill.G), darken(fill.B), fill.A}
+	}
+
+	bounds := image.Rect(x, y, x+w, y+h).Intersect(img.Bounds())
+	r = min(r, w/2, h/2)
+	// Inset the inner corner centers by the stroke, keeping both radii equal.
+	coverage := func(dx, dy int) float64 {
+		if dx < 0 || dy < 0 {
+			return 0
+		}
+		if dx >= r || dy >= r {
+			return 1
+		}
+		cx, cy := float64(r-dx)-0.5, float64(r-dy)-0.5
+		return min(max(float64(r)+0.5-math.Sqrt(cx*cx+cy*cy), 0), 1)
+	}
+	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
+		dy := min(py-y, y+h-1-py)
+		for px := bounds.Min.X; px < bounds.Max.X; px++ {
+			// Mirror all four corners into the top-left quadrant.
+			dx := min(px-x, x+w-1-px)
+			if dx >= r+stroke || dy >= r+stroke {
+				c := fill
+				if min(dx, dy) < stroke {
+					c = edge
 				}
-			} else if dx >= w-r && dy < r {
-				dx2 := dx - w1
-				if dx2*dx2+dy*dy > r2 {
-					continue
-				}
-			} else if dx < r && dy >= h-r {
-				dy2 := dy - h1
-				if dx*dx+dy2*dy2 > r2 {
-					continue
-				}
-			} else if dx >= w-r && dy >= h-r {
-				dx2 := dx - w1
-				dy2 := dy - h1
-				if dx2*dx2+dy2*dy2 > r2 {
-					continue
-				}
+				img.SetRGBA(px, py, c)
+				continue
 			}
-			img.Set(px, py, fill)
+
+			outer := coverage(dx, dy)
+			if outer == 0 {
+				continue
+			}
+			inner := outer
+			if outlined {
+				inner = coverage(dx-stroke, dy-stroke)
+			}
+			blend := func(base, rim uint8) uint8 {
+				return uint8(float64(base)*inner + float64(rim)*(outer-inner) + 0.5)
+			}
+			img.SetRGBA(px, py, color.RGBA{
+				blend(fill.R, edge.R), blend(fill.G, edge.G),
+				blend(fill.B, edge.B), blend(fill.A, edge.A),
+			})
 		}
 	}
 }

@@ -30,7 +30,7 @@ type DrunkDeerController struct {
 
 	turbo        bool
 	rapidTrigger bool
-	debug        bool
+	debug        atomic.Bool
 
 	mu          sync.Mutex
 	wg          sync.WaitGroup
@@ -38,6 +38,8 @@ type DrunkDeerController struct {
 	packetChan  chan DDPacket
 	packetQueue chan []byte
 	remapAck    chan struct{}
+	readFailed  chan struct{}
+	readErr     error // published by closing readFailed
 	writeErr    error // reporter's first failure; read after packetWg.Wait
 
 	Light *DDLight

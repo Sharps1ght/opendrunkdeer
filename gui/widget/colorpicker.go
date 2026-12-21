@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"encoding/hex"
 	"fmt"
 	"image"
 	"image/color"
@@ -239,6 +240,9 @@ func NewColorPicker(
 		}
 		s = strings.TrimPrefix(s, "#")
 		if len(s) == 6 {
+			if _, err := hex.DecodeString(s); err != nil {
+				return
+			}
 			curHex = "#" + strings.ToUpper(s)
 			curHue, curSat, curVal = hexToHSV(curHex)
 			satRaster.Refresh()

@@ -60,6 +60,10 @@ drunkdeer gui -model G60/G65/G75/A75			# override automatic model detection
 drunkdeer set <section> <subsection> <value>    # apply a setting according to .json (e.g. 'drunkdeer set light sequence 19)
 ```
 
+Opening the GUI leaves the keyboard lighting unchanged. The keyboard previews lighting one second after the last profile switch or lighting edit. In **Custom Light**, select keys and use **Color...** to preview a color. **Cancel** restores their previous colors. Turbo uses one custom color for the whole keyboard.
+
+Use **Apply** to send the full profile, including Turbo mode, actuation, Rapid Trigger and remaps. Use **Save** to keep edits in the profile JSON.
+
 **NOTE:** ```color(s)``` are NOT RECOMMENDED to be set via ```drunkdeer set``` due to the way configuration is handled.
 
 ## Config File structure

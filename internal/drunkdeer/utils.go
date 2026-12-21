@@ -99,6 +99,9 @@ func grabDeviceIdentity(deviceInfo *hid.DeviceInfo) (*driver.DDKeyboardIdentity,
 	controller := driver.NewDrunkDeerController(device)
 	defer controller.Close()
 	identity := controller.GetIdentity()
+	if err := controller.ReadError(); err != nil {
+		return nil, err
+	}
 	if identity == nil {
 		return nil, fmt.Errorf("keyboard did not respond to the identity request")
 	}

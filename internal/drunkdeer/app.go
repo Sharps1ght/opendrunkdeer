@@ -59,16 +59,18 @@ func (a *App) setupDevice() {
 	}
 
 	a.controller = driver.NewDrunkDeerController(a.device)
+	a.controller.SetDebug(debug)
 	identity := a.controller.GetIdentity()
 	if identity == nil || identity.KeyboardModel == "" {
 		a.cleanup()
+		handleError("Error reading keyboard identity", a.controller.ReadError())
 		handleError("Error reading keyboard identity", fmt.Errorf("no response or unsupported keyboard model"))
 	}
 	DEBUG("Created controller")
+}
 
-	if debug {
-		a.controller.SetDebug(true)
-	}
+func (a *App) flushSettings() {
+	handleError("Keyboard settings not fully applied", a.controller.Flush())
 }
 
 func (a *App) sendLEDReport(p []byte) {
@@ -107,6 +109,15 @@ func (a *App) run() {
 		a.handleReset()
 	case a.args.Load != "":
 		a.handleLoadProfile()
+	case a.args.Command == "preview-light":
+		var config Config
+		handleError("Invalid lighting preview", json.NewDecoder(os.Stdin).Decode(&config))
+		identity := a.controller.GetIdentity()
+		if config.Model != identity.KeyboardModel {
+			handleError("Lighting preview rejected", fmt.Errorf("expected %s, got %s", identity.KeyboardModel, config.Model))
+		}
+		// Preview the requested colors in the active bank without switching Turbo or RT.
+		a.applyLighting(&config, identity.Turbo)
 	case a.args.Command == "set":
 		a.handleSet()
 	default:
@@ -118,7 +129,7 @@ func (a *App) handleReset() {
 	color.HiRed("Resetting device to default settings")
 	a.controller.WriteDefaults()
 	a.controller.SendLEDModeDisable()
-	a.controller.Flush()
+	a.flushSettings()
 	color.White("Reset complete")
 }
 
@@ -136,18 +147,17 @@ func (a *App) handleLoadProfile() {
 
 	actuations, downstrokes, upstrokes := a.prepareKeySettings(config)
 
-	if !config.Light.Enabled {
-		config.Light.Sequence = driver.SEQUENCE_OFF
-	}
-
-	a.configureLights(config)
-	DEBUG("prepareKeySettings + configureLights: %v", time.Since(t0))
+	DEBUG("prepareKeySettings: %v", time.Since(t0))
 	t1 := time.Now()
 
 	a.applySettings(config, actuations, downstrokes, upstrokes)
 	DEBUG("applySettings: %v", time.Since(t1))
-	t2 := time.Now()
 
+	// Flush waits for writes, but lighting replies can still be in flight.
+	const settle = 40 * time.Millisecond
+	DEBUG("Waiting %v for lighting to settle before remapping", settle)
+	time.Sleep(settle)
+	t2 := time.Now()
 	handleError("Profile not fully applied", a.applyRemap(config))
 	DEBUG("applyRemap: %v", time.Since(t2))
 
@@ -199,7 +209,7 @@ func parseHexColor(s string) [3]byte {
 	return rgb
 }
 
-func (a *App) configureLights(config *Config) {
+func profileLighting(config *Config) driver.DDLight {
 	colors := make(map[int][3]byte)
 	for keyName, hexStr := range config.Light.Colors {
 		idx := driver.GetIndexByKey(keyName, config.Model)
@@ -229,8 +239,14 @@ func (a *App) configureLights(config *Config) {
 		}
 	}
 
-	a.controller.Light = &driver.DDLight{
-		Sequence:     byte(config.Light.Sequence),
+	seq := config.Light.Sequence
+	if !config.Light.Enabled {
+		seq = driver.SEQUENCE_OFF
+	} else if seq > driver.SEQUENCE_CUSTOM || seq < 0 {
+		seq = driver.SEQUENCE_WAVE
+	}
+	return driver.DDLight{
+		Sequence:     byte(seq),
 		Speed:        byte(config.Light.Speed),
 		Direction:    byte(config.Light.Direction),
 		Brightness:   byte(config.Light.Brightness),
@@ -247,23 +263,25 @@ func (a *App) applySettings(config *Config, actuations, downstrokes, upstrokes [
 	a.controller.LoadDownstrokes(downstrokes)
 	a.controller.LoadUpstrokes(upstrokes)
 	a.controller.SendRapidTriggerTurbo(config.RapidTrigger.Enabled, config.Turbo)
-	a.controller.Flush()
+	a.flushSettings()
 
-	seq := a.controller.Light.Sequence
-	if seq == 0 || seq > driver.SEQUENCE_CUSTOM {
-		seq = driver.SEQUENCE_WAVE
-	}
-	clr := a.controller.Light.Color
-	if clr == 0 {
-		clr = driver.COLOR_RED
-	}
+	a.applyLighting(config, config.Turbo)
+}
 
-	if seq == driver.SEQUENCE_CUSTOM {
-		light := a.controller.Light
+func (a *App) applyLighting(config *Config, turboBank bool) {
+	light := profileLighting(config)
+	selectMode := a.controller.SendLEDModeSelect
+	if turboBank {
+		selectMode = a.controller.SendLEDModeSelectTurbo
+	}
+	switch light.Sequence {
+	case driver.SEQUENCE_OFF:
+		selectMode(0, driver.SEQUENCE_OFF, 0, 0, 0)
+	case driver.SEQUENCE_CUSTOM:
 
 		// webdriver sends mode select (byte[7]=0xFF = "data follows") before color chunks
-		a.controller.SendLEDModeSelect(0x00, driver.SEQUENCE_CUSTOM, light.Speed, light.Brightness, 0xFF)
-		a.controller.Flush()
+		selectMode(0, driver.SEQUENCE_CUSTOM, light.Speed, light.Brightness, 0xFF)
+		a.flushSettings()
 		time.Sleep(10 * time.Millisecond)
 
 		if config.Turbo {
@@ -273,28 +291,21 @@ func (a *App) applySettings(config *Config, actuations, downstrokes, upstrokes [
 				make(map[int][3]byte),
 				light.Brightness,
 				light.TurboDefaultColor,
-				true,
+				turboBank,
 			)
 		} else {
 			DEBUG("Sending custom color data (%d keys, default fill %02x%02x%02x)",
 				len(light.Colors),
 				light.DefaultColor[0], light.DefaultColor[1], light.DefaultColor[2])
-			a.controller.SendCustomColorData(light.Colors, light.Brightness, light.DefaultColor, false)
+			a.controller.SendCustomColorData(light.Colors, light.Brightness, light.DefaultColor, turboBank)
 		}
-		a.controller.Flush()
+		a.flushSettings()
 		return
-	} else {
-		// send mode select (own flush + delay so actuation packets don't reset it)
-		a.controller.SendLEDModeSelect(
-			0x00,
-			seq,
-			a.controller.Light.Speed,
-			a.controller.Light.Brightness,
-			clr,
-		)
-		a.controller.Flush()
-		time.Sleep(10 * time.Millisecond)
+	default:
+		selectMode(light.Direction, light.Sequence, light.Speed, light.Brightness, light.Color)
 	}
+	a.flushSettings()
+	time.Sleep(10 * time.Millisecond)
 }
 
 func (a *App) applyRemap(config *Config) error {
@@ -408,7 +419,7 @@ func (a *App) handleSet() {
 		v := strings.ToLower(key) == "true" || key == "1"
 		state.Turbo = v
 		a.controller.SendRapidTriggerTurbo(a.controller.GetIdentity().RapidTrigger, v)
-		a.controller.Flush()
+		a.flushSettings()
 		color.HiGreen("Turbo = %v", v)
 
 	case "defaultActuation":
@@ -426,7 +437,7 @@ func (a *App) handleSet() {
 			}
 			a.controller.SendModifyRow(row, keys)
 		}
-		a.controller.Flush()
+		a.flushSettings()
 		color.HiGreen("Default actuation = %.1fmm", v)
 
 	case "light":
@@ -447,7 +458,7 @@ func (a *App) handleSet() {
 				br = 9
 			}
 			a.controller.SendLEDModeSelect(0x00, byte(state.Light.Sequence), byte(state.Light.Speed), br, byte(v))
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Light color index = %d", v)
 
 		case "colorTurbo":
@@ -462,7 +473,7 @@ func (a *App) handleSet() {
 			a.controller.SendCustomColorData(
 				make(map[int][3]byte), br, rgb, true,
 			)
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Turbo light color = %s", values[0])
 
 		case "brightness":
@@ -477,7 +488,7 @@ func (a *App) handleSet() {
 			}
 			state.Light.Brightness = v
 			a.controller.SendLEDModeSelect(0x00, byte(state.Light.Sequence), byte(state.Light.Speed), byte(v), byte(state.Light.ColorIndex))
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Brightness = %d", v)
 
 		case "sequence":
@@ -496,7 +507,7 @@ func (a *App) handleSet() {
 				br = 9
 			}
 			a.controller.SendLEDModeSelect(0x00, byte(v), byte(state.Light.Speed), br, byte(state.Light.ColorIndex))
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Light sequence = %d", v)
 
 		case "speed":
@@ -515,7 +526,7 @@ func (a *App) handleSet() {
 				br = 9
 			}
 			a.controller.SendLEDModeSelect(0x00, byte(state.Light.Sequence), byte(v), br, byte(state.Light.ColorIndex))
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Light speed = %d", v)
 
 		default:
@@ -558,7 +569,7 @@ func (a *App) handleSet() {
 				a.controller.SendModifyRow(r, rows[r])
 			}
 		}
-		a.controller.Flush()
+		a.flushSettings()
 		color.HiGreen("Actuation %s = %.1fmm", key, v)
 
 	case "rapidTrigger":
@@ -590,7 +601,7 @@ func (a *App) handleSet() {
 			a.controller.LoadDownstrokes(downstrokes)
 			a.controller.LoadUpstrokes(upstrokes)
 			a.controller.SendRapidTriggerTurbo(enabled, a.controller.GetIdentity().Turbo)
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Rapid Trigger = %v", v)
 		} else if key == "defaultDownstroke" {
 			if len(values) < 1 {
@@ -609,7 +620,7 @@ func (a *App) handleSet() {
 				downstrokes[i] = driver.ActuationFloatToByte(val[0])
 			}
 			a.controller.LoadDownstrokes(downstrokes)
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Rapid trigger default downstroke = %.1fmm", v)
 		} else if key == "defaultUpstroke" {
 			if len(values) < 1 {
@@ -628,7 +639,7 @@ func (a *App) handleSet() {
 				upstrokes[i] = driver.ActuationFloatToByte(val[1])
 			}
 			a.controller.LoadUpstrokes(upstrokes)
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Rapid trigger default upstroke = %.1fmm", v)
 		} else {
 			if len(values) < 2 {
@@ -669,7 +680,7 @@ func (a *App) handleSet() {
 					a.controller.SendUpstrokes(r, rows[r][1])
 				}
 			}
-			a.controller.Flush()
+			a.flushSettings()
 			color.HiGreen("Rapid Trigger %s = %.1fmm / %.1fmm", key, down, up)
 		}
 

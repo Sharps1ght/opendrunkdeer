@@ -2,8 +2,11 @@ package driver
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/fatih/color"
@@ -15,11 +18,22 @@ func (d *DrunkDeerController) GetIdentity() *DDKeyboardIdentity {
 		d.SendIdentity()
 		select {
 		case <-d.identSig:
+		case <-d.readFailed:
+			return nil
 		case <-time.After(5 * time.Second):
 		}
 	}
 
 	return d.identity.Load()
+}
+
+func (d *DrunkDeerController) ReadError() error {
+	select {
+	case <-d.readFailed:
+		return d.readErr
+	default:
+		return nil
+	}
 }
 
 func (d *DrunkDeerController) GetActuations() []byte {
@@ -29,6 +43,9 @@ func (d *DrunkDeerController) GetActuations() []byte {
 }
 
 func (d *DrunkDeerController) sendReport(p []byte) error {
+	if err := d.ReadError(); err != nil {
+		return err
+	}
 	d.Log("Sending report: %x", p)
 	report := reportPool.Get().([]byte)
 	report[0] = KEYBOARD_REPORT_ID
@@ -57,11 +74,11 @@ func (d *DrunkDeerController) sendReport(p []byte) error {
 }
 
 func (d *DrunkDeerController) SetDebug(debug bool) {
-	d.debug = debug
+	d.debug.Store(debug)
 }
 
 func (d *DrunkDeerController) Log(str string, v ...interface{}) {
-	if !d.debug {
+	if !d.debug.Load() {
 		return
 	}
 
@@ -191,6 +208,7 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 		device:      device,
 		identSig:    make(chan struct{}, 1),
 		remapAck:    make(chan struct{}, 1),
+		readFailed:  make(chan struct{}),
 		packetChan:  make(chan DDPacket),
 		packetQueue: make(chan []byte, 10),
 		stop:        make(chan struct{}),
@@ -210,49 +228,52 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 	controller.wg.Add(3)
 	go controller.drunkDeerMessageReceiver()
 
-	// Start a goroutine to read from the device and send packets to the channel
-	go func() {
-		defer controller.wg.Done()
-		defer close(controller.packetChan)
-		for {
-			select {
-			case <-controller.stop:
-				return
-			default:
-			}
-
-			buf := make([]byte, 64)
-			n, err := device.ReadWithTimeout(buf, 50*time.Millisecond)
-			if err == hid.ErrTimeout {
-				continue
-			}
-			if err != nil {
-				return // Exit if reading fails
-			}
-
-			if n >= 2 {
-				if buf[0] != KEYBOARD_REPORT_ID {
-					if controller.debug {
-						fmt.Printf(color.HiYellowString("[DEBUG ALT REPORT ID 0x%02x] %x\n"), buf[0], buf[1:n])
-					}
-					continue
-				}
-
-				packet := DDPacket{
-					Packet: buf[1],
-					Data:   buf[2:n],
-				}
-				select {
-				case controller.packetChan <- packet:
-				case <-controller.stop:
-					return
-				}
-			}
-		}
-	}()
+	go controller.readReports(device.ReadWithTimeout)
 	go controller.drunkDeerReporter()
 
 	return controller
+}
+
+func (d *DrunkDeerController) readReports(read func([]byte, time.Duration) (int, error)) {
+	defer d.wg.Done()
+	defer close(d.packetChan)
+	for {
+		select {
+		case <-d.stop:
+			return
+		default:
+		}
+
+		buf := make([]byte, 64)
+		n, err := read(buf, 50*time.Millisecond)
+		if errors.Is(err, hid.ErrTimeout) {
+			continue
+		}
+		if err != nil {
+			// go-hid can return strerror(errno) as a plain string instead of an errno.
+			if errors.Is(err, syscall.EINTR) || strings.EqualFold(err.Error(), "interrupted system call") {
+				d.Log("HID read interrupted: %v; retrying read", err)
+				continue
+			}
+			d.readErr = fmt.Errorf("HID read failed: %w", err)
+			close(d.readFailed)
+			d.Log("%v", d.readErr)
+			return
+		}
+		if n < 2 {
+			d.Log("Ignoring short HID report (%d bytes)", n)
+			continue
+		}
+		if buf[0] != KEYBOARD_REPORT_ID {
+			d.Log("Alternate report ID 0x%02x: %x", buf[0], buf[1:n])
+			continue
+		}
+		select {
+		case d.packetChan <- DDPacket{Packet: buf[1], Data: buf[2:n]}:
+		case <-d.stop:
+			return
+		}
+	}
 }
 
 func (d *DrunkDeerController) drunkDeerReporter() {
@@ -262,7 +283,9 @@ func (d *DrunkDeerController) drunkDeerReporter() {
 			d.writeErr = err
 		}
 		packetPool.Put(p)
-		time.Sleep(5 * time.Millisecond)
+		if d.ReadError() == nil {
+			time.Sleep(5 * time.Millisecond)
+		}
 		d.packetWg.Done()
 	}
 }
@@ -275,7 +298,7 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 		expectedValue := data.Next(1)
 		i += 1
 
-		d.Log("%d Packet received: %x", i, p.Data)
+		d.Log("%d Packet received: %02x%x", i, p.Packet, p.Data)
 		switch p.Packet {
 		case PACKET_IDENTITY:
 			// A0 02 04 acknowledges a remap, while A0 02 00 identifies the device.
@@ -317,11 +340,17 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 			default:
 			}
 		case PACKET_LEDMODESEL:
+			if len(p.Data) < 6 {
+				continue
+			}
 			d.Light.Direction = p.Data[2]
 			d.Light.Sequence = p.Data[3]
 			d.Light.Speed = p.Data[4]
 			d.Light.Brightness = p.Data[5]
 		case PACKET_TURBORT:
+			if len(p.Data) < 8 {
+				continue
+			}
 			d.Log("Turbo packet received: %x", p.Data)
 			d.turbo = p.Data[6] != 0
 			d.rapidTrigger = p.Data[7] != 0
