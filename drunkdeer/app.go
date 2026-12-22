@@ -169,17 +169,35 @@ func (a *App) prepareKeySettings(config *Config) ([]byte, []byte, []byte) {
 	}
 
 	for key, value := range config.ActuationPoints {
-		i := driver.GetIndexByKey(key)
+		i := a.keyIndex(key)
+		if i == -1 {
+			color.HiYellow("Skipping actuation point for unknown key %q", key)
+			continue
+		}
 		actuations[i] = driver.ActuationFloatToByte(value)
 	}
 
 	for key, value := range config.RapidTriggers {
-		i := driver.GetIndexByKey(key)
+		i := a.keyIndex(key)
+		if i == -1 {
+			color.HiYellow("Skipping rapid trigger for unknown key %q", key)
+			continue
+		}
 		downstrokes[i] = driver.ActuationFloatToByte(value[0])
 		upstrokes[i] = driver.ActuationFloatToByte(value[1])
 	}
 
 	return actuations, downstrokes, upstrokes
+}
+
+// keyIndex returns the firmware index of a key name for the connected model,
+// or -1 if the name is empty or unknown. The G60 firmware places some keys
+// (ESC, FN2, CTRL_R) at different indexes than the generic layout.
+func (a *App) keyIndex(name string) int {
+	if name == "" {
+		return -1
+	}
+	return driver.GetRemapIndexByKey(name, a.controller.GetIdentity().KeyboardModel)
 }
 
 func parseHexColor(s string) [3]byte {
@@ -197,12 +215,7 @@ func parseHexColor(s string) [3]byte {
 func (a *App) configureLights(config *Config) {
 	colors := make(map[int][3]byte)
 	for keyName, hexStr := range config.Light.Colors {
-		idx := driver.GetIndexByKey(keyName)
-		if config.Model == "G60" {
-			if g60idx := driver.GetG60IndexByKey(keyName); g60idx != -1 {
-				idx = g60idx
-			}
-		}
+		idx := a.keyIndex(keyName)
 		if idx != -1 {
 			colors[idx] = parseHexColor(hexStr)
 		}
