@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/2xxn/cli-drunkdeer/driver"
 	"github.com/fatih/color"
@@ -46,8 +47,14 @@ func copyFile(src, dst string) error {
 	return destination.Sync()
 }
 
+// httpClient bounds profile downloads so a stalled server can't hang the CLI.
+var httpClient = &http.Client{Timeout: 30 * time.Second}
+
+// maxProfileSize caps how much of a downloaded profile is read into memory.
+const maxProfileSize = 1 << 20
+
 func download(url string) ([]byte, error) {
-	resp, err := http.Get(url)
+	resp, err := httpClient.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch profile from URL: %w", err)
 	}
@@ -57,9 +64,12 @@ func download(url string) ([]byte, error) {
 		return nil, fmt.Errorf("unexpected HTTP status: %s", resp.Status)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProfileSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+	if len(body) > maxProfileSize {
+		return nil, fmt.Errorf("profile is larger than %d bytes", maxProfileSize)
 	}
 
 	return body, nil
