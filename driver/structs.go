@@ -2,13 +2,14 @@ package driver
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/sstallion/go-hid"
 )
 
 type DrunkDeerController struct {
 	device   *hid.Device
-	identity *DDKeyboardIdentity
+	identity atomic.Pointer[DDKeyboardIdentity]
 
 	actuations  []byte
 	downstrokes []byte
@@ -25,8 +26,9 @@ type DrunkDeerController struct {
 
 	Light *DDLight
 
-	shouldClose bool
-	closeOnce   sync.Once
+	shouldClose  atomic.Bool
+	closeOnce    sync.Once
+	receiverDone chan struct{}
 }
 
 type DDPacket struct {

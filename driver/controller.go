@@ -2,6 +2,7 @@ package driver
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,15 +10,26 @@ import (
 	"github.com/sstallion/go-hid"
 )
 
+// identityTimeout is how long GetIdentity waits for the keyboard to answer.
+const identityTimeout = 5 * time.Second
+
+// readTimeout bounds each HID read so the reader goroutine can notice Close.
+const readTimeout = 100 * time.Millisecond
+
+// GetIdentity asks the keyboard for its identity and waits for the answer.
+// It returns nil if the keyboard does not answer within identityTimeout.
 func (d *DrunkDeerController) GetIdentity() *DDKeyboardIdentity {
-	if d.identity == nil {
-		d.SendIdentity()
-		for d.identity == nil && !d.shouldClose {
-			time.Sleep(50 * time.Millisecond)
-		}
+	if ident := d.identity.Load(); ident != nil {
+		return ident
 	}
 
-	return d.identity
+	d.SendIdentity()
+	deadline := time.Now().Add(identityTimeout)
+	for d.identity.Load() == nil && !d.shouldClose.Load() && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	return d.identity.Load()
 }
 
 func (d *DrunkDeerController) GetActuations() []byte {
@@ -172,9 +184,10 @@ func (d *DrunkDeerController) WriteDefaults() {
 func (d *DrunkDeerController) Close() error {
 	var closeErr error
 	d.closeOnce.Do(func() {
-		d.shouldClose = true
+		d.shouldClose.Store(true)
 
-		// Wait for all goroutines to finish.
+		// Wait for the reader and reporter goroutines to finish. They poll
+		// shouldClose at least every readTimeout.
 		done := make(chan struct{})
 		go func() {
 			d.wg.Wait()
@@ -182,23 +195,29 @@ func (d *DrunkDeerController) Close() error {
 		}()
 		select {
 		case <-done:
-			// All goroutines have finished.
 		case <-time.After(5 * time.Second):
+			// A goroutine may still be using the channels; leave them open
+			// rather than risk a send on a closed channel.
 			closeErr = fmt.Errorf("timeout waiting for goroutines to exit")
+			return
 		}
 
 		close(d.packetQueue)
+		// The reader was the only sender on packetChan, so closing it is
+		// safe now and lets the message receiver exit.
 		close(d.packetChan)
+		<-d.receiverDone
 	})
 	return closeErr
 }
 
 func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 	controller := &DrunkDeerController{
-		device:      device,
-		packetChan:  make(chan DDPacket),
-		packetQueue: make(chan []byte, 10),
-		Light:       &DDLight{},
+		device:       device,
+		packetChan:   make(chan DDPacket),
+		packetQueue:  make(chan []byte, 10),
+		receiverDone: make(chan struct{}),
+		Light:        &DDLight{},
 	}
 
 	controller.actuations = make([]byte, len(KEYBOARD_LAYOUT))
@@ -211,19 +230,24 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 		controller.upstrokes[i] = 0x00
 	}
 
+	// The receiver is not part of wg: it exits once Close closes packetChan,
+	// which only happens after the reader below has stopped.
 	go controller.drunkDeerMessageReceiver()
-	controller.wg.Add(1)
 
 	// Start a goroutine to read from the device and send packets to the channel
+	controller.wg.Add(1)
 	go func() {
 		defer controller.wg.Done()
 		for {
-			if controller.shouldClose {
+			if controller.shouldClose.Load() {
 				return // Exit when shouldClose is set
 			}
 
 			buf := make([]byte, 64)
-			n, err := device.Read(buf)
+			n, err := device.ReadWithTimeout(buf, readTimeout)
+			if errors.Is(err, hid.ErrTimeout) {
+				continue
+			}
 			if err != nil {
 				return // Exit if reading fails
 			}
@@ -247,10 +271,9 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 			}
 		}
 	}()
-	controller.wg.Add(1)
 
-	go controller.drunkDeerReporter()
 	controller.wg.Add(1)
+	go controller.drunkDeerReporter()
 
 	return controller
 }
@@ -267,7 +290,7 @@ func (d *DrunkDeerController) drunkDeerReporter() {
 			d.packetWg.Done()
 			time.Sleep(100 * time.Millisecond)
 		case <-time.After(100 * time.Millisecond):
-			if d.shouldClose {
+			if d.shouldClose.Load() {
 				return
 			}
 		}
@@ -276,7 +299,7 @@ func (d *DrunkDeerController) drunkDeerReporter() {
 
 func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 	i := 0
-	defer d.wg.Done()
+	defer close(d.receiverDone)
 	for p := range d.packetChan {
 		data := bytes.NewBuffer(p.Data)
 		expectedValue := data.Next(1)
@@ -308,7 +331,7 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 				RapidTrigger:    p.Data[15] != 0,
 				Turbo:           p.Data[14] != 0,
 			}
-			d.identity = &ident
+			d.identity.Store(&ident)
 		case PACKET_LEDMODESEL:
 			d.Light.Direction = p.Data[2]
 			d.Light.Sequence = p.Data[3]

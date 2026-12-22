@@ -68,7 +68,10 @@ func (a *App) setupDevice() {
 	}
 
 	a.controller = driver.NewDrunkDeerController(a.device)
-	a.controller.GetIdentity()
+	if a.controller.GetIdentity() == nil {
+		a.cleanup()
+		handleError("Error", fmt.Errorf("keyboard did not answer the identity request"))
+	}
 	DEBUG("Created controller")
 
 	if debug {
