@@ -26,23 +26,34 @@ import (
 	fynetool "fyne.io/fyne/v2/widget"
 	"github.com/2xxn/cli-drunkdeer/driver"
 	kbwidget "github.com/2xxn/cli-drunkdeer/gui/widget"
+	"github.com/2xxn/cli-drunkdeer/internal/debuglog"
 	"github.com/2xxn/cli-drunkdeer/internal/drunkdeer"
 	"github.com/2xxn/cli-drunkdeer/internal/profiles"
 )
 
-func runKeyboardCommand(input []byte, args ...string) error {
+func runKeyboardCommand(debug bool, input []byte, args ...string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(self, append([]string{"--debug"}, args...)...)
+	if debug {
+		args = append([]string{"--debug"}, args...)
+	}
+	cmd := exec.Command(self, args...)
+	if debug {
+		cmd.Env = append(os.Environ(), debuglog.ChildEnv+"=1")
+	}
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	start := time.Now()
-	log.Printf("Keyboard command start %s: %q", start.Format("15:04:05.000"), args)
+	if debug {
+		log.Printf("Keyboard command start %s: %q", start.Format("15:04:05.000"), args)
+	}
 	err = cmd.Run()
-	log.Printf("Keyboard command end: %q (%s, %v)", args, time.Since(start), err)
+	if debug {
+		log.Printf("Keyboard command end: %q (%s, %v)", args, time.Since(start), err)
+	}
 	return err
 }
 
@@ -151,27 +162,35 @@ func resolveColorMap(colors map[string]string, model string) map[int]string {
 	return result
 }
 
-var sequenceColorType = map[int]int{
-	0:  0, // Off
-	1:  0, // Rotate Marquee
-	2:  1, // Wave
-	3:  0, // Surf Right
-	4:  1, // Breath
-	5:  0, // Surf Center
-	6:  0, // Cycle
-	7:  1, // Ripple
-	8:  2, // Always On
-	9:  1, // Press
-	10: 0, // Snake
-	11: 0, // Fountain
-	12: 1, // Laser
-	13: 0, // Fish
-	14: 0, // Surf Cross
-	15: 0, // Heart
-	16: 0, // Traffic
-	17: 0, // Snake Game
-	18: 1, // Raindrop
-	19: 0, // Custom Light
+// Turbo overrides the displayed effect without replacing the saved normal effect.
+func (p *Profile) lightingSequence() int {
+	if p.Turbo {
+		return driver.SEQUENCE_CUSTOM
+	}
+	if !p.Light.Enabled || p.Light.Sequence < 0 || p.Light.Sequence > driver.SEQUENCE_CUSTOM {
+		return driver.SEQUENCE_OFF
+	}
+	return p.Light.Sequence
+}
+
+// 0: no preset selector, 1: presets and rainbow, 2: solid presets only.
+func sequenceColorType(model string, seq int) int {
+	if model == driver.KEYBOARD_A75 {
+		switch seq {
+		case 2:
+			return 2
+		case 4, 5, 7, 10, 17:
+			return 1
+		}
+	} else {
+		switch seq {
+		case 8:
+			return 2
+		case 2, 4, 7, 9, 12, 18:
+			return 1
+		}
+	}
+	return 0
 }
 
 var colorOptions = []struct {
@@ -236,12 +255,13 @@ func absFloat64(x float64) float64 {
 }
 
 func applyKeyboardColors(kb *kbwidget.KeyboardWidget, profile *Profile, model string) {
-	if profile.Light.Sequence == driver.SEQUENCE_OFF {
+	seq := profile.lightingSequence()
+	if seq == driver.SEQUENCE_OFF {
 		kb.SetColors("#000000", nil)
 		return
 	}
-	if profile.Light.Sequence != 19 {
-		ct := sequenceColorType[profile.Light.Sequence]
+	if seq != driver.SEQUENCE_CUSTOM {
+		ct := sequenceColorType(model, seq)
 		if ct == 0 || (ct == 1 && profile.Light.ColorIndex == 0) {
 			kb.SetColors("", buildRainbowColors(model))
 			return
@@ -395,11 +415,21 @@ func supportedModel(model string) bool {
 }
 
 func Run() {
-	checkDisplay()
-
+	var debug bool
+	flag.BoolVar(&debug, "debug", false, "start a fresh debug.log in the profile directory")
+	flag.BoolVar(&debug, "d", false, "alias for --debug")
 	modelFlag := flag.String("model", "", "override the detected keyboard model (G60, G65, G75, A75)")
 	flag.Parse()
-	detectedModel, err := drunkdeer.ConnectedKeyboardModel()
+	dir, err := profiles.Dir()
+	if err != nil {
+		log.Fatalf("Error locating profile directory: %v", err)
+	}
+	if debug {
+		debuglog.Enable(dir)
+		log.Print("GUI debug logging enabled")
+	}
+	checkDisplay()
+	detectedModel, err := drunkdeer.ConnectedKeyboardModel(debug)
 	if err != nil {
 		log.Printf("Error detecting keyboard model: %v", err)
 	}
@@ -412,12 +442,13 @@ func Run() {
 	}
 
 	w := a.NewWindow("DrunkDeer Config")
+	writes := newKeyboardWrites(debug)
+	defer writes.cancelPending()
+	setupWindow(w, dir, detectedModel, *modelFlag, debug, writes)
+	w.ShowAndRun()
+}
 
-	dir, err := profiles.Dir()
-	if err != nil {
-		log.Fatalf("Error locating profile directory: %v", err)
-	}
-
+func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug bool, writes *keyboardWrites) {
 	profileNames := scanProfiles(dir)
 	if len(profileNames) == 0 {
 		profileNames = []string{"default"}
@@ -427,11 +458,11 @@ func Run() {
 	profilePath := filepath.Join(dir, currentProfile+".json")
 	profile, err := loadProfile(profilePath)
 	model := detectedModel
-	if *modelFlag != "" {
-		if override := strings.ToUpper(*modelFlag); supportedModel(override) {
+	if modelOverride != "" {
+		if override := strings.ToUpper(modelOverride); supportedModel(override) {
 			model = override
 		} else {
-			log.Printf("Unknown model override %q; using automatic selection", *modelFlag)
+			log.Printf("Unknown model override %q; using automatic selection", modelOverride)
 		}
 	}
 	if model == "" {
@@ -443,8 +474,6 @@ func Run() {
 	log.Printf("Using keyboard model: %s", model)
 	canWriteKeyboard := detectedModel == model
 	syncingProfile := true
-	writes := newKeyboardWrites()
-	defer writes.cancelPending()
 	if err != nil {
 		log.Printf("No existing profile, using defaults: %v", err)
 		profile = defaultProfile(model)
@@ -468,6 +497,9 @@ func Run() {
 	mismatch := initialMismatch
 	previewLighting := func() {
 		if canWriteKeyboard && !syncingProfile && !mismatch {
+			if debug {
+				log.Printf("Lighting preview scheduled: Turbo=%t effect=%d brightness=%d", profile.Turbo, profile.lightingSequence(), profile.Light.Brightness)
+			}
 			writes.preview(profile)
 		}
 	}
@@ -541,6 +573,9 @@ func Run() {
 		min:     1,
 		max:     10,
 		onChanged: func(v int) {
+			if syncingProfile || profile.Light.Brightness == v-1 {
+				return
+			}
 			profile.Light.Brightness = v - 1
 			previewLighting()
 		},
@@ -552,6 +587,9 @@ func Run() {
 		min:     1,
 		max:     10,
 		onChanged: func(v int) {
+			if syncingProfile || profile.Turbo || profile.Light.Speed == v-1 {
+				return
+			}
 			profile.Light.Speed = v - 1
 			previewLighting()
 		},
@@ -677,10 +715,9 @@ func Run() {
 	})
 	colorBtn.Disable()
 
-	sequenceValues := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
 	var sequenceLabels []string
 	switch model {
-	case driver.KEYBOARD_G75, driver.KEYBOARD_A75:
+	case driver.KEYBOARD_A75:
 		sequenceLabels = []string{
 			"Off", "Rotate Marquee", "Always On", "Cycle", "Breath",
 			"Press", "Stars", "Wave", "Surf Center", "Surf Down",
@@ -695,32 +732,25 @@ func Run() {
 			"Heart", "Traffic", "Snake Game", "Raindrop", "Custom Light",
 		}
 	}
-	currentSeqIdx := 0
-	for i, v := range sequenceValues {
-		if v == profile.Light.Sequence {
-			currentSeqIdx = i
-			break
-		}
-	}
 	var updateColorBtnState func()
 	var updateColorSelectState func()
+	turboHexEntry := fynetool.NewEntry()
 	var remapActive bool
 
-	var updatingColorSelect bool
-
 	sequenceSelect := fynetool.NewSelect(sequenceLabels, func(label string) {
-		var seq int
+		if syncingProfile || profile.Turbo || mismatch || label == sequenceLabels[profile.lightingSequence()] {
+			return
+		}
 		for i, l := range sequenceLabels {
 			if l == label {
-				seq = sequenceValues[i]
-				profile.Light.Sequence = seq
-				profile.Light.Enabled = seq != driver.SEQUENCE_OFF
+				profile.Light.Sequence = i
+				profile.Light.Enabled = i != driver.SEQUENCE_OFF
 				break
 			}
 		}
-		applyKeyboardColors(kb, profile, model)
-		updateColorBtnState()
 		updateColorSelectState()
+		updateColorBtnState()
+		applyKeyboardColors(kb, profile, model)
 		previewLighting()
 	})
 
@@ -757,23 +787,45 @@ func Run() {
 		colorLabels[i] = opt.Name
 	}
 	colorIndexSelect := fynetool.NewSelect(colorLabels, func(label string) {
+		if syncingProfile || profile.Turbo || mismatch {
+			return
+		}
 		for i, l := range colorLabels {
 			if l == label {
+				if profile.Light.ColorIndex == int(colorOptions[i].FirmwareIdx) {
+					return
+				}
 				profile.Light.ColorIndex = int(colorOptions[i].FirmwareIdx)
 				break
 			}
 		}
 		applyKeyboardColors(kb, profile, model)
-		if !updatingColorSelect {
-			previewLighting()
-		}
+		previewLighting()
 	})
 
 	updateColorSelectState = func() {
-		updatingColorSelect = true
-		defer func() { updatingColorSelect = false }()
-		ct := sequenceColorType[profile.Light.Sequence]
-		if ct == 0 {
+		// Refresh display values without invoking user-edit callbacks.
+		seq := profile.lightingSequence()
+		sequenceSelect.Selected = sequenceLabels[seq]
+		sequenceSelect.Refresh()
+		if mismatch || profile.Turbo {
+			sequenceSelect.Disable()
+			spSlider.Disable()
+			spValue.Disable()
+		} else {
+			sequenceSelect.Enable()
+			spSlider.Enable()
+			spValue.Enable()
+		}
+		if profile.Turbo && !mismatch {
+			turboHexEntry.Enable()
+		} else {
+			turboHexEntry.Disable()
+		}
+		ct := sequenceColorType(model, seq)
+		if ct == 0 || mismatch {
+			colorIndexSelect.Selected = ""
+			colorIndexSelect.Refresh()
 			colorIndexSelect.Disable()
 			return
 		}
@@ -800,12 +852,10 @@ func Run() {
 			sel = optLabels[0]
 			profile.Light.ColorIndex = int(colorOptions[opts[0]].FirmwareIdx)
 		}
-		colorIndexSelect.SetSelected(sel)
+		colorIndexSelect.Selected = sel
 		colorIndexSelect.Enable()
 		colorIndexSelect.Refresh()
 	}
-
-	sequenceSelect.SetSelected(sequenceLabels[currentSeqIdx])
 
 	kb.SetOnSelectionChanged(func() {
 		updateColorBtnState()
@@ -856,22 +906,13 @@ func Run() {
 	var setMismatchUI func(bool)
 	var rtCheck, turboCheck *fynetool.Check
 	var turboHexUpdating bool
-	turboHexEntry := fynetool.NewEntry()
 
 	syncProfileUI := func() {
 		syncingProfile = true
 		defer func() { syncingProfile = false }()
-		applyKeyboardColors(kb, profile, model)
-		currentSeqIdx = 0
-		for i, v := range sequenceValues {
-			if v == profile.Light.Sequence {
-				currentSeqIdx = i
-				break
-			}
-		}
-		sequenceSelect.SetSelected(sequenceLabels[currentSeqIdx])
 		updateColorBtnState()
 		updateColorSelectState()
+		applyKeyboardColors(kb, profile, model)
 		actuationSlider.Value = float64(profile.DefaultActuation)
 		actuationSlider.Refresh()
 		actuationValue.SetText(fmt.Sprintf("%.1fmm", profile.DefaultActuation))
@@ -893,11 +934,6 @@ func Run() {
 		setRTEnabled(profile.RapidTrigger.Enabled)
 		if turboCheck != nil {
 			turboCheck.SetChecked(profile.Turbo)
-		}
-		if profile.Turbo {
-			turboHexEntry.Enable()
-		} else {
-			turboHexEntry.Disable()
 		}
 		turboHexUpdating = true
 		if profile.Light.TurboColor != "" {
@@ -1002,7 +1038,7 @@ func Run() {
 	}
 	turboHexEntry.SetPlaceHolder("#RRGGBB")
 	turboHexEntry.OnChanged = func(s string) {
-		if turboHexUpdating {
+		if turboHexUpdating || syncingProfile || !profile.Turbo || s == profile.Light.TurboColor {
 			return
 		}
 		if matched, _ := regexp.MatchString("^#[0-9a-fA-F]{6}$", s); matched {
@@ -1011,23 +1047,31 @@ func Run() {
 			previewLighting()
 		}
 	}
-	if profile.Turbo {
-		turboHexEntry.Enable()
-	} else {
-		turboHexEntry.Disable()
-	}
 	turboHexWrapped := kbwidget.NewMinSizeWrap(turboHexEntry, fyne.NewSize(108, 38))
 
 	turboCheck = fynetool.NewCheck("Turbo", func(checked bool) {
+		if syncingProfile || mismatch || profile.Turbo == checked {
+			return
+		}
 		profile.Turbo = checked
+		if debug {
+			log.Printf("Turbo checkbox: enabled=%t normal effect=%d active effect=%d", checked, profile.Light.Sequence, profile.lightingSequence())
+		}
+		if canWriteKeyboard {
+			if err := writes.syncTurbo(profile); err != nil {
+				if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == drunkdeer.ExitTurboLightingFailed {
+					dialog.ShowError(fmt.Errorf("Turbo changed, but the lighting update failed"), w)
+				} else {
+					profile.Turbo = !checked
+					turboCheck.SetChecked(profile.Turbo)
+					dialog.ShowError(fmt.Errorf("Keyboard did not confirm the Turbo change: %w", err), w)
+					return
+				}
+			}
+		}
+		updateColorSelectState()
 		applyKeyboardColors(kb, profile, model)
 		updateColorBtnState()
-		if checked {
-			turboHexEntry.Enable()
-		} else {
-			turboHexEntry.Disable()
-		}
-		previewLighting()
 	})
 	turboCheck.SetChecked(profile.Turbo)
 
@@ -1253,16 +1297,13 @@ func Run() {
 	butH := bottomBar.MinSize().Height
 	panelW := float32(360)
 	updateColorSelectState()
-	if !profile.Turbo {
-		turboHexEntry.Disable()
-	}
+	applyKeyboardColors(kb, profile, model)
 	syncingProfile = false
 	w.Resize(fyne.NewSize(
 		kb.MinSize().Width+pad+panelW,
 		kb.MinSize().Height+pad+butH+float32(60),
 	))
 	w.CenterOnScreen()
-	w.ShowAndRun()
 }
 
 var monoFont fyne.Resource

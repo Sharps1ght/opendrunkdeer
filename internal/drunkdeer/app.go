@@ -25,6 +25,9 @@ type App struct {
 	args          Args
 }
 
+// The GUI must not undo an acknowledged checkbox change if only RGB failed.
+const ExitTurboLightingFailed = 10
+
 func (a *App) parseArgs() {
 	arg.MustParse(&a.args)
 	debug = a.args.Debug
@@ -109,15 +112,25 @@ func (a *App) run() {
 		a.handleReset()
 	case a.args.Load != "":
 		a.handleLoadProfile()
-	case a.args.Command == "preview-light":
+	case a.args.Command == "preview-light" || a.args.Command == "sync-turbo":
 		var config Config
 		handleError("Invalid lighting preview", json.NewDecoder(os.Stdin).Decode(&config))
 		identity := a.controller.GetIdentity()
 		if config.Model != identity.KeyboardModel {
 			handleError("Lighting preview rejected", fmt.Errorf("expected %s, got %s", identity.KeyboardModel, config.Model))
 		}
-		// Preview the requested colors in the active bank without switching Turbo or RT.
-		a.applyLighting(&config, identity.Turbo)
+		if a.args.Command == "sync-turbo" {
+			// A manual toggle changes Turbo only, not pending profile RT edits.
+			a.controller.SendRapidTriggerTurbo(identity.RapidTrigger, config.Turbo)
+			handleError("Turbo switch failed", a.controller.Flush())
+			if err := a.applyLighting(&config, config.Turbo); err != nil {
+				color.HiRed("Turbo confirmed but lighting failed: %v", err)
+				os.Exit(ExitTurboLightingFailed)
+			}
+			return
+		}
+		// Ordinary previews never change the physical Turbo or RT switches.
+		handleError("Lighting preview failed", a.applyLighting(&config, identity.Turbo))
 	case a.args.Command == "set":
 		a.handleSet()
 	default:
@@ -240,7 +253,10 @@ func profileLighting(config *Config) driver.DDLight {
 	}
 
 	seq := config.Light.Sequence
-	if !config.Light.Enabled {
+	if config.Turbo {
+		// The stored effect belongs to normal mode, including when it is Off.
+		seq = driver.SEQUENCE_CUSTOM
+	} else if !config.Light.Enabled {
 		seq = driver.SEQUENCE_OFF
 	} else if seq > driver.SEQUENCE_CUSTOM || seq < 0 {
 		seq = driver.SEQUENCE_WAVE
@@ -265,23 +281,22 @@ func (a *App) applySettings(config *Config, actuations, downstrokes, upstrokes [
 	a.controller.SendRapidTriggerTurbo(config.RapidTrigger.Enabled, config.Turbo)
 	a.flushSettings()
 
-	a.applyLighting(config, config.Turbo)
+	handleError("Profile lighting failed", a.applyLighting(config, config.Turbo))
 }
 
-func (a *App) applyLighting(config *Config, turboBank bool) {
+func (a *App) applyLighting(config *Config, turboBank bool) error {
 	light := profileLighting(config)
-	selectMode := a.controller.SendLEDModeSelect
-	if turboBank {
-		selectMode = a.controller.SendLEDModeSelectTurbo
-	}
+	// Only custom color chunks carry the Turbo bank flag, never mode selection.
 	switch light.Sequence {
 	case driver.SEQUENCE_OFF:
-		selectMode(0, driver.SEQUENCE_OFF, 0, 0, 0)
+		a.controller.SendLEDModeDisable()
 	case driver.SEQUENCE_CUSTOM:
 
 		// webdriver sends mode select (byte[7]=0xFF = "data follows") before color chunks
-		selectMode(0, driver.SEQUENCE_CUSTOM, light.Speed, light.Brightness, 0xFF)
-		a.flushSettings()
+		a.controller.SendLEDModeSelect(0, driver.SEQUENCE_CUSTOM, light.Speed, light.Brightness, 0xFF)
+		if err := a.controller.Flush(); err != nil {
+			return err
+		}
 		time.Sleep(10 * time.Millisecond)
 
 		if config.Turbo {
@@ -299,13 +314,15 @@ func (a *App) applyLighting(config *Config, turboBank bool) {
 				light.DefaultColor[0], light.DefaultColor[1], light.DefaultColor[2])
 			a.controller.SendCustomColorData(light.Colors, light.Brightness, light.DefaultColor, turboBank)
 		}
-		a.flushSettings()
-		return
+		return a.controller.Flush()
 	default:
-		selectMode(light.Direction, light.Sequence, light.Speed, light.Brightness, light.Color)
+		a.controller.SendLEDModeSelect(light.Direction, light.Sequence, light.Speed, light.Brightness, light.Color)
 	}
-	a.flushSettings()
+	if err := a.controller.Flush(); err != nil {
+		return err
+	}
 	time.Sleep(10 * time.Millisecond)
+	return nil
 }
 
 func (a *App) applyRemap(config *Config) error {

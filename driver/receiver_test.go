@@ -9,6 +9,30 @@ import (
 	"github.com/sstallion/go-hid"
 )
 
+func TestZeroFilledReplyPreservesA75Identity(t *testing.T) {
+	d := &DrunkDeerController{
+		packetChan: make(chan DDPacket, 2),
+		identSig:   make(chan struct{}, 2),
+		remapAck:   make(chan struct{}, 1),
+	}
+	d.packetChan <- DDPacket{Packet: PACKET_IDENTITY, Data: []byte{
+		2, 0, 1, 0x0b, 4, 3, 0x17, 0, 0, 0x1e, 0x2b, 0x56, 0, 1, 1, 1,
+	}}
+	empty := make([]byte, 62)
+	empty[0] = 2
+	d.packetChan <- DDPacket{Packet: PACKET_IDENTITY, Data: empty}
+	close(d.packetChan)
+	d.wg.Add(1)
+	d.drunkDeerMessageReceiver()
+	id := d.identity.Load()
+	if id == nil || id.KeyboardModel != KEYBOARD_A75 || !id.Turbo || !id.RapidTrigger {
+		t.Fatalf("lost A75 identity: %+v", id)
+	}
+	if len(d.identSig) != 1 || len(d.remapAck) != 0 {
+		t.Fatal("empty report signaled an identity or remap acknowledgment")
+	}
+}
+
 func TestInterruptedReadResumesWithoutResending(t *testing.T) {
 	d := &DrunkDeerController{
 		readFailed: make(chan struct{}),

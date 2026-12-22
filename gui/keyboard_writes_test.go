@@ -10,7 +10,7 @@ import (
 
 func TestPreviewDebouncesUntilOneSecondAfterLastEdit(t *testing.T) {
 	t.Parallel()
-	w := newKeyboardWrites()
+	w := newKeyboardWrites(false)
 	defer w.cancelPending()
 	got := make(chan []byte, 2)
 	w.run = func(data []byte, args ...string) error {
@@ -45,7 +45,7 @@ func TestPreviewDebouncesUntilOneSecondAfterLastEdit(t *testing.T) {
 
 func TestApplyWaitsForActivePreviewAndCancelsPending(t *testing.T) {
 	t.Parallel()
-	w := newKeyboardWrites()
+	w := newKeyboardWrites(false)
 	started := make(chan string, 3)
 	release := make(chan struct{})
 	w.run = func(_ []byte, args ...string) error {

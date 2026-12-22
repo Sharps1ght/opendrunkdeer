@@ -56,13 +56,7 @@ func (d *DrunkDeerController) sendReport(p []byte) error {
 
 	copy(report[1:], p)
 
-	var n int
-	var err error
-	if p[0] == PACKET_TURBORT {
-		n, err = d.device.SendFeatureReport(report)
-	} else {
-		n, err = d.device.Write(report)
-	}
+	n, err := d.device.Write(report)
 	if err == nil && n != len(report) {
 		err = io.ErrShortWrite
 	}
@@ -86,7 +80,7 @@ func (d *DrunkDeerController) Log(str string, v ...interface{}) {
 	if str[len(str)-1] != '\n' {
 		str += "\n"
 	}
-	fmt.Printf(color.HiGreenString("[DEBUG %s] ", ts)+str, v...)
+	fmt.Fprintf(color.Output, color.HiGreenString("[DEBUG %s] ", ts)+str, v...)
 }
 
 func (d *DrunkDeerController) sendRows(data []byte, sender func(uint8, []byte)) {
@@ -208,6 +202,7 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 		device:      device,
 		identSig:    make(chan struct{}, 1),
 		remapAck:    make(chan struct{}, 1),
+		turboAck:    make(chan []byte, 1),
 		readFailed:  make(chan struct{}),
 		packetChan:  make(chan DDPacket),
 		packetQueue: make(chan []byte, 10),
@@ -279,8 +274,12 @@ func (d *DrunkDeerController) readReports(read func([]byte, time.Duration) (int,
 func (d *DrunkDeerController) drunkDeerReporter() {
 	defer d.wg.Done()
 	for p := range d.packetQueue {
-		if err := d.sendReport(p); err != nil && d.writeErr == nil {
-			d.writeErr = err
+		if d.writeErr == nil {
+			if p[0] == PACKET_TURBORT {
+				d.writeErr = d.sendTurboReport(p, d.sendReport, 2*time.Second)
+			} else {
+				d.writeErr = d.sendReport(p)
+			}
 		}
 		packetPool.Put(p)
 		if d.ReadError() == nil {
@@ -294,8 +293,6 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 	i := 0
 	defer d.wg.Done()
 	for p := range d.packetChan {
-		data := bytes.NewBuffer(p.Data)
-		expectedValue := data.Next(1)
 		i += 1
 
 		d.Log("%d Packet received: %02x%x", i, p.Packet, p.Data)
@@ -309,23 +306,16 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 				}
 				continue
 			}
-			if len(p.Data) < 16 {
+			if len(p.Data) < 16 || p.Data[0] != 2 || p.Data[1] != 0 {
 				continue
 			}
-			theNullByte, _ := data.ReadByte()
-			data.ReadByte()
-			modelBytes := data.Next(3)
-
-			if theNullByte != 0x00 {
-				break
+			if len(bytes.Trim(p.Data[2:], "\x00")) == 0 {
+				d.Log("Ignoring zero-filled A0 02 00 response")
+				continue
 			}
 
-			if expectedValue[0] != 0x02 {
-				d.Log("Unknown expected value: %x", expectedValue[0])
-			}
-
-			versionBytes := data.Next(2)
-			model, keyboardType := DetectKeyboardModel(modelBytes)
+			versionBytes := p.Data[6:8]
+			model, keyboardType := DetectKeyboardModel(p.Data[3:6])
 			version := int(uint16(versionBytes[0]) | uint16(versionBytes[1])<<8)
 			ident := DDKeyboardIdentity{
 				KeyboardModel:   model,
@@ -334,6 +324,17 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 				RapidTrigger:    p.Data[15] != 0,
 				Turbo:           p.Data[14] != 0,
 			}
+			// Identity data excludes the command byte. WebHID offsets 18,
+			// 19 and 30 carry RDT, LW and RT Match respectively.
+			if len(p.Data) >= 19 {
+				ident.RDT = p.Data[17] == 1
+				ident.LW = p.Data[18] == 1
+			}
+			if len(p.Data) >= 30 {
+				ident.RTMatch = p.Data[29] == 1
+			}
+			d.Log("Identity: model=%s firmware=%s Turbo=%t Rapid Trigger=%t",
+				model, ident.FirmwareVersion, ident.Turbo, ident.RapidTrigger)
 			d.identity.Store(&ident)
 			select {
 			case d.identSig <- struct{}{}:
@@ -352,8 +353,10 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 				continue
 			}
 			d.Log("Turbo packet received: %x", p.Data)
-			d.turbo = p.Data[6] != 0
-			d.rapidTrigger = p.Data[7] != 0
+			select {
+			case d.turboAck <- p.Data:
+			default:
+			}
 		case PACKET_MODIFYKEY:
 			d.Log("Modify key packet received: %x", p.Data)
 		case PACKET_KEYTRACKING:

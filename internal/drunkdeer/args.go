@@ -64,7 +64,7 @@ func (a *App) handleArgs() {
 }
 
 func (a *App) showVersion() {
-	fmt.Println("Version", version)
+	fmt.Fprintln(color.Output, "Version", version)
 	os.Exit(0)
 }
 
@@ -165,7 +165,7 @@ func (a *App) writeConfigToFile(config *Config, path string) error {
 func (a *App) showImportSuccess(fileName, path string) {
 	profileName := strings.TrimSuffix(fileName, ".json")
 	color.HiGreen("Profile imported to %s\n", path)
-	fmt.Printf("Use: ")
+		fmt.Fprint(color.Output, "Use: ")
 	color.HiBlue("drunkdeer load %s\n", profileName)
 	os.Exit(0)
 }
@@ -198,7 +198,7 @@ func displayDeviceList() {
 
 	color.HiGreen("Connected devices:")
 	for i, device := range devices {
-		identity, err := grabDeviceIdentity(&device)
+		identity, err := grabDeviceIdentity(&device, debug)
 		if err != nil {
 			color.HiRed("Error reading identity for device %d: %v\n", i, err)
 			continue
@@ -208,7 +208,7 @@ func displayDeviceList() {
 			"(firmware version: v%v)",
 			identity.FirmwareVersion,
 		)
-		fmt.Printf("%v: %v %v\n",
+		fmt.Fprintf(color.Output, "%v: %v %v\n",
 			color.WhiteString("%d", i),
 			color.HiBlueString("DrunkDeer "+identity.KeyboardModel),
 			firmware,

@@ -3,17 +3,15 @@
 package gui
 
 import (
-	"fmt"
+	"log"
 	"os"
 )
 
 func checkDisplay() {
 	if os.Getenv("DISPLAY") == "" {
 		if os.Getenv("WAYLAND_DISPLAY") != "" {
-			fmt.Fprintln(os.Stderr, "Wayland session detected. Rebuild with Wayland support:\n  GO_TAGS=wayland make\nOr run with: export DISPLAY=:0 && ./drunkdeer gui")
-		} else {
-			fmt.Fprintln(os.Stderr, "No display server found")
+			log.Fatal("Wayland session detected. Rebuild with Wayland support:\n  GO_TAGS=wayland make\nOr run with: export DISPLAY=:0 && ./drunkdeer gui")
 		}
-		os.Exit(1)
+		log.Fatal("No display server found")
 	}
 }

@@ -33,13 +33,6 @@ func BuildLEDModeDisable() []byte {
 	}
 }
 
-func BuildLEDModeSelectTurbo(direction, sequence, speed, brightness, rgb byte) []byte {
-	report := BuildLEDModeSelect(direction, sequence, speed, brightness, rgb)
-	report[2] = 0x01
-
-	return report
-}
-
 func BuildRapidTriggerTurbo(rt, turbo bool) []byte {
 	return []byte{
 		PACKET_TURBORT,

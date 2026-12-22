@@ -18,17 +18,34 @@ type keyboardWrites struct {
 	pending *time.Timer
 }
 
-func newKeyboardWrites() *keyboardWrites {
-	return &keyboardWrites{run: runKeyboardCommand}
+func newKeyboardWrites(debug bool) *keyboardWrites {
+	return &keyboardWrites{run: func(input []byte, args ...string) error {
+		return runKeyboardCommand(debug, input, args...)
+	}}
 }
 
-func (w *keyboardWrites) preview(profile *Profile) {
+func lightingSnapshot(profile *Profile) ([]byte, error) {
 	// Snapshot on the UI thread, before the next edit mutates the color map.
-	data, err := json.Marshal(struct {
+	return json.Marshal(struct {
 		Model string       `json:"model"`
 		Turbo bool         `json:"turbo"`
 		Light LightProfile `json:"light"`
 	}{profile.Model, profile.Turbo, profile.Light})
+}
+
+func (w *keyboardWrites) syncTurbo(profile *Profile) error {
+	w.cancelPending()
+	w.device.Lock()
+	defer w.device.Unlock()
+	data, err := lightingSnapshot(profile)
+	if err != nil {
+		return err
+	}
+	return w.run(data, "sync-turbo")
+}
+
+func (w *keyboardWrites) preview(profile *Profile) {
+	data, err := lightingSnapshot(profile)
 	if err != nil {
 		log.Printf("Encoding lighting preview: %v", err)
 		return

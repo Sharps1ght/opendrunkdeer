@@ -10,6 +10,7 @@ keyboardComm.js
 *.dylib
 nvim.log
 checklist.md
+*.7z
 
 # Test binary, built with `go test -c`
 *.test
@@ -27,7 +28,6 @@ go.work.sum
 # env file
 .env
 
-# Build artifacts (Linux ELF binaries)
-drunkdeer-cli
-drunkdeer-gui
-/drunkdeer
+# artifacts
+drunkdeer
+drunkdeer.exe

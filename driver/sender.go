@@ -15,11 +15,6 @@ func (d *DrunkDeerController) SendLEDModeSelect(direction, sequence, speed, brig
 	d.QueuePacket(report)
 }
 
-func (d *DrunkDeerController) SendLEDModeSelectTurbo(direction, sequence, speed, brightness, rgb byte) {
-	report := BuildLEDModeSelectTurbo(direction, sequence, speed, brightness, rgb)
-	d.QueuePacket(report)
-}
-
 func (d *DrunkDeerController) SendCustomColorPacket(colorData []byte, brightness byte, turbo bool) {
 	report := BuildCustomColorPacket(colorData, brightness, turbo)
 	d.QueuePacket(report)
@@ -45,16 +40,17 @@ func (d *DrunkDeerController) SendCustomColorData(colors map[int][3]byte, bright
 		}
 	}
 
-	for offset := 0; offset < len(flat); offset += chunkSize {
-		end := offset + chunkSize
-		if end > len(flat) {
-			end = len(flat)
-		}
-		d.SendCustomColorPacket(flat[offset:end], brightness, turbo)
+	// The web driver sends a fixed number of chunks. Only pad with an
+	// empty packet when the grid ends before the last chunk (e.g. G60).
+	packets := 7
+	if model == KEYBOARD_G60 || model == KEYBOARD_G65 {
+		packets = 6
 	}
-
-	// send empty terminator packet (webdriver sends E=6 for G60, last is empty)
-	d.SendCustomColorPacket(nil, brightness, turbo)
+	for range packets {
+		n := min(chunkSize, len(flat))
+		d.SendCustomColorPacket(flat[:n], brightness, turbo)
+		flat = flat[n:]
+	}
 }
 
 func (d *DrunkDeerController) SendLEDModeDisable() {
@@ -69,7 +65,43 @@ func (d *DrunkDeerController) SendModifyRow(row uint8, keys []byte) {
 
 func (d *DrunkDeerController) SendRapidTriggerTurbo(rt, turbo bool) {
 	report := BuildRapidTriggerTurbo(rt, turbo)
+	if id := d.identity.Load(); id != nil {
+		report = append(report, 0, BoolToByte(id.LW)|BoolToByte(id.RDT)<<1, BoolToByte(id.RTMatch))
+	}
 	d.QueuePacket(report)
+}
+
+// Keep the reporter blocked until the keyboard confirms both switches.
+// The response excludes the B5 command byte, unlike the outgoing report.
+func (d *DrunkDeerController) sendTurboReport(report []byte, send func([]byte) error, timeout time.Duration) error {
+	select {
+	case <-d.turboAck: // discard a reply received before this command
+	default:
+	}
+	if err := send(report); err != nil {
+		return fmt.Errorf("Turbo/RT (B5) write: %w", err)
+	}
+	select {
+	case reply := <-d.turboAck:
+		if reply[6] != report[7] || reply[7] != report[8] {
+			return fmt.Errorf("Turbo/RT (B5) mismatch: requested %d/%d, keyboard reported %d/%d",
+				report[7], report[8], reply[6], reply[7])
+		}
+		if current := d.identity.Load(); current != nil {
+			updated := *current
+			updated.Turbo = reply[6] != 0
+			updated.RapidTrigger = reply[7] != 0
+			d.identity.CompareAndSwap(current, &updated)
+		}
+		d.Log("B5 confirmed: Turbo=%t Rapid Trigger=%t", reply[6] != 0, reply[7] != 0)
+		return nil
+	case <-d.readFailed:
+		return fmt.Errorf("Turbo/RT (B5): %w", d.readErr)
+	case <-d.stop:
+		return fmt.Errorf("controller closed while waiting for Turbo/RT (B5)")
+	case <-time.After(timeout):
+		return fmt.Errorf("Turbo/RT (B5) acknowledgment timed out")
+	}
 }
 
 func (d *DrunkDeerController) SendDownstrokes(row uint8, keys []byte) {

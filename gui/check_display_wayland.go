@@ -3,13 +3,12 @@
 package gui
 
 import (
-	"fmt"
+	"log"
 	"os"
 )
 
 func checkDisplay() {
 	if os.Getenv("WAYLAND_DISPLAY") == "" {
-		fmt.Fprintln(os.Stderr, "Wayland build requires a Wayland compositor")
-		os.Exit(1)
+		log.Fatal("Wayland build requires a Wayland compositor")
 	}
 }

@@ -25,7 +25,7 @@ func DEBUG(format string, v ...any) {
 		format += "\n"
 	}
 	debugPrefix := color.HiGreenString("[DEBUG %s] ", ts)
-	fmt.Printf(debugPrefix+format, v...)
+	fmt.Fprintf(color.Output, debugPrefix+format, v...)
 }
 
 func copyFile(src, dst string) error {
@@ -89,7 +89,7 @@ func getDevice(index int) (*hid.Device, error) {
 	return device, nil
 }
 
-func grabDeviceIdentity(deviceInfo *hid.DeviceInfo) (*driver.DDKeyboardIdentity, error) {
+func grabDeviceIdentity(deviceInfo *hid.DeviceInfo, debug bool) (*driver.DDKeyboardIdentity, error) {
 	device, err := hid.OpenPath(deviceInfo.Path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open device for identity: %w", err)
@@ -98,6 +98,7 @@ func grabDeviceIdentity(deviceInfo *hid.DeviceInfo) (*driver.DDKeyboardIdentity,
 
 	controller := driver.NewDrunkDeerController(device)
 	defer controller.Close()
+	controller.SetDebug(debug)
 	identity := controller.GetIdentity()
 	if err := controller.ReadError(); err != nil {
 		return nil, err
@@ -112,7 +113,7 @@ func grabDeviceIdentity(deviceInfo *hid.DeviceInfo) (*driver.DDKeyboardIdentity,
 }
 
 // ConnectedKeyboardModel probes the same device that the CLI targets by default.
-func ConnectedKeyboardModel() (string, error) {
+func ConnectedKeyboardModel(debug bool) (string, error) {
 	if err := hid.Init(); err != nil {
 		return "", err
 	}
@@ -122,7 +123,7 @@ func ConnectedKeyboardModel() (string, error) {
 	if len(devices) == 0 {
 		return "", nil
 	}
-	identity, err := grabDeviceIdentity(&devices[0])
+	identity, err := grabDeviceIdentity(&devices[0], debug)
 	if err != nil {
 		return "", err
 	}
