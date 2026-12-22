@@ -7,7 +7,7 @@ const (
 	CUSTOM_COLOR_PADDING = 0x80
 	COLORS_PER_PACKET    = 13
 	BYTES_PER_KEY        = 4
-	G60_LED_GRID_SIZE    = 61  // 61 physical keys on G60
+	G60_LED_GRID_SIZE    = 61 // 61 physical keys on G60
 )
 
 const (
@@ -88,18 +88,18 @@ var G60_KEY_INDEX = map[string]int{
 	"7": 28, "8": 29, "9": 30, "0": 31,
 	"MINUS": 32, "PLUS": 33, "BACK": 34,
 	"TAB": 42,
-	"Q": 43, "W": 44, "E": 45, "R": 46, "T": 47, "Y": 48,
+	"Q":   43, "W": 44, "E": 45, "R": 46, "T": 47, "Y": 48,
 	"U": 49, "I": 50, "O": 51, "P": 52,
 	"BRKTS_L": 53, "BRKTS_R": 54, "SLASH_K29": 55,
 	"CAPS": 63,
-	"A": 64, "S": 65, "D": 66, "F": 67, "G": 68, "H": 69,
+	"A":    64, "S": 65, "D": 66, "F": 67, "G": 68, "H": 69,
 	"J": 70, "K": 71, "L": 72,
 	"COLON": 73, "QOTATN": 74, "RETURN": 76,
 	"SHF_L": 84,
-	"Z": 86, "X": 87, "C": 88, "V": 89,
+	"Z":     86, "X": 87, "C": 88, "V": 89,
 	"B": 90, "N": 91, "M": 92,
 	"COMMA": 93, "PERIOD": 94, "SLASH": 95,
-	"SHF_R": 97,
+	"SHF_R":  97,
 	"CTRL_L": 105, "WIN_L": 106, "ALT_L": 107,
 	"SPACE": 111,
 	"ALT_R": 115, "FN1": 116, "FN2": 117, "CTRL_R": 118,

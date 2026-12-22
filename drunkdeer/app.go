@@ -286,7 +286,7 @@ func (a *App) applySettings(config *Config, actuations, downstrokes, upstrokes [
 func (a *App) applyRemap(config *Config) {
 	model := a.controller.GetIdentity().KeyboardModel
 	layers := []struct {
-		layer byte
+		layer   byte
 		entries map[string]string
 	}{
 		{1, config.Remap.Default},
