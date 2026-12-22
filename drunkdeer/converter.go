@@ -72,9 +72,11 @@ func (c *DDConfig) getMostUsedUpstroke() float32 {
 }
 
 func (c *DDConfig) getModelFromStorageName() string {
-	sub := c.StorageName[5:8]
+	if len(c.StorageName) < 8 {
+		return ""
+	}
 
-	return sub
+	return c.StorageName[5:8]
 }
 
 func (c *DDConfig) convertToCLIConfig() *Config {
