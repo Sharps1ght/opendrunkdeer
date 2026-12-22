@@ -248,6 +248,12 @@ func (a *App) applySettings(config *Config, actuations, downstrokes, upstrokes [
 	a.controller.LoadUpstrokes(upstrokes)
 	a.controller.Flush()
 
+	if !config.Light.Enabled {
+		a.controller.SendLEDModeDisable()
+		a.controller.Flush()
+		return
+	}
+
 	seq := a.controller.Light.Sequence
 	if seq == 0 || seq > driver.SEQUENCE_CUSTOM {
 		seq = driver.SEQUENCE_WAVE
