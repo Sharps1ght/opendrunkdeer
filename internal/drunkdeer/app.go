@@ -664,7 +664,11 @@ func (a *App) handleSet() {
 				color.HiRed("Usage: drunkdeer set rapidTrigger defaultDownstroke <value>")
 				os.Exit(1)
 			}
-			v, _ := strconv.ParseFloat(values[0], 32)
+			v, err := strconv.ParseFloat(values[0], 32)
+			if err != nil {
+				color.HiRed("Invalid defaultDownstroke value: %s", values[0])
+				os.Exit(1)
+			}
 			state.RapidTrigger.DefaultDownstroke = float32(v)
 			downstrokes := make([]byte, driver.LAYOUT_SIZE)
 			def := driver.ActuationFloatToByte(float32(v))
@@ -686,7 +690,11 @@ func (a *App) handleSet() {
 				color.HiRed("Usage: drunkdeer set rapidTrigger defaultUpstroke <value>")
 				os.Exit(1)
 			}
-			v, _ := strconv.ParseFloat(values[0], 32)
+			v, err := strconv.ParseFloat(values[0], 32)
+			if err != nil {
+				color.HiRed("Invalid defaultUpstroke value: %s", values[0])
+				os.Exit(1)
+			}
 			state.RapidTrigger.DefaultUpstroke = float32(v)
 			upstrokes := make([]byte, driver.LAYOUT_SIZE)
 			def := driver.ActuationFloatToByte(float32(v))
