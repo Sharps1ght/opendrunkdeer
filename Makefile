@@ -37,6 +37,6 @@ clean:
 deps:
 	@echo "Debian/Ubuntu: sudo apt install libudev-dev libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev"
 	@echo "Debian/Ubuntu (Wayland): sudo apt install libudev-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev"
-	@echo "Fedora:        sudo dnf install mesa-libGL-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXext-devel"
+	@echo "Fedora:        sudo dnf install systemd-devel mesa-libGL-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXext-devel"
 	@echo "Arch:          sudo pacman -S mesa libxrandr libxinerama libxcursor libxi libxext"
 	@echo "Nix:           nix-shell -p mesa libxrandr libxinerama libxcursor libxi libxext"
