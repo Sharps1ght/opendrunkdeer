@@ -108,10 +108,10 @@ type Args struct {
 	Import   string   `arg:"--import" help:"Import a drunkdeer webdriver profile from the specified file/url"`
 	Debug    bool     `arg:"-d,--debug" help:"Enable debug mode"`
 	Index    int      `arg:"-i,--index" help:"Keyboard index to use (0 for first device, 1 for second, etc.)"`
-	Profiles bool   `arg:"-p,--profiles" help:"Show all available profiles"`
-	Reset    bool   `arg:"-r,--reset" help:"Reset the keyboard to default settings"`
-	Load     string `arg:"-L,--load" help:"Load a profile from the specified file/url"`
-	Save     string `arg:"-S,--save" help:"Save URL as profile"`
-	Version  bool   `arg:"-v,--version" help:"Show version information"`
-	List     bool   `arg:"-l,--list" help:"List all connected devices"`
+	Profiles bool     `arg:"-p,--profiles" help:"Show all available profiles"`
+	Reset    bool     `arg:"-r,--reset" help:"Reset the keyboard to default settings"`
+	Load     string   `arg:"-L,--load" help:"Load a profile from the specified file/url"`
+	Save     string   `arg:"-S,--save" help:"Save URL as profile"`
+	Version  bool     `arg:"-v,--version" help:"Show version information"`
+	List     bool     `arg:"-l,--list" help:"List all connected devices"`
 }

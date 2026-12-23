@@ -165,7 +165,7 @@ func (a *App) writeConfigToFile(config *Config, path string) error {
 func (a *App) showImportSuccess(fileName, path string) {
 	profileName := strings.TrimSuffix(fileName, ".json")
 	color.HiGreen("Profile imported to %s\n", path)
-		fmt.Fprint(color.Output, "Use: ")
+	fmt.Fprint(color.Output, "Use: ")
 	color.HiBlue("drunkdeer load %s\n", profileName)
 	os.Exit(0)
 }

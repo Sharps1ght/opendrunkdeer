@@ -58,13 +58,13 @@ func runKeyboardCommand(debug bool, input []byte, args ...string) error {
 }
 
 type LightProfile struct {
-	Enabled     bool              `json:"enabled"`
-	Direction   int               `json:"direction"`
-	Speed       int               `json:"speed"`
-	Brightness  int               `json:"brightness"`
-	Sequence    int               `json:"sequence"`
-	ColorIndex  int               `json:"colorIndex,omitempty"`
-	Color       string            `json:"color"`
+	Enabled    bool              `json:"enabled"`
+	Direction  int               `json:"direction"`
+	Speed      int               `json:"speed"`
+	Brightness int               `json:"brightness"`
+	Sequence   int               `json:"sequence"`
+	ColorIndex int               `json:"colorIndex,omitempty"`
+	Color      string            `json:"color"`
 	Colors     map[string]string `json:"colors,omitempty"`
 	TurboColor string            `json:"colorTurbo,omitempty"`
 }
@@ -82,14 +82,14 @@ type RemapProfile struct {
 }
 
 type Profile struct {
-	Model            string              `json:"model"`
-	Turbo            bool                `json:"turbo"`
-	DefaultActuation float32             `json:"defaultActuation"`
-	RapidTrigger     RapidTriggerProfile `json:"rapidTrigger"`
-	Light            LightProfile        `json:"light"`
-	ActuationPoints  map[string]float32  `json:"actuationPoints,omitempty"`
+	Model            string                `json:"model"`
+	Turbo            bool                  `json:"turbo"`
+	DefaultActuation float32               `json:"defaultActuation"`
+	RapidTrigger     RapidTriggerProfile   `json:"rapidTrigger"`
+	Light            LightProfile          `json:"light"`
+	ActuationPoints  map[string]float32    `json:"actuationPoints,omitempty"`
 	RapidTriggers    map[string][2]float32 `json:"rapidTriggers,omitempty"`
-	Remap            RemapProfile        `json:"remap,omitempty"`
+	Remap            RemapProfile          `json:"remap,omitempty"`
 }
 
 func loadProfile(path string) (*Profile, error) {
@@ -213,7 +213,7 @@ func buildRainbowColors(model string) map[int]string {
 	colors := make(map[int]string)
 	for ri, row := range layout.Rows {
 		for ci, key := range row {
-			hue := float64(ri*len(layout.Rows[0]) + ci) * 15.0
+			hue := float64(ri*len(layout.Rows[0])+ci) * 15.0
 			for hue >= 360 {
 				hue -= 360
 			}

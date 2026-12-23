@@ -4,8 +4,8 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/2xxn/cli-drunkdeer/internal/drunkdeer"
 	"github.com/2xxn/cli-drunkdeer/gui"
+	"github.com/2xxn/cli-drunkdeer/internal/drunkdeer"
 )
 
 func main() {

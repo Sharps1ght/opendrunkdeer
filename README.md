@@ -1,3 +1,5 @@
+# CHECK EXPERIMENTAL BRANCH FOR THE MOST RELEVANT VERSION
+
 # Custom DrunkDeer Driver CLI
 
 Please, visit [original repository](https://github.com/2xxn/cli-drunkdeer) for additional info.
@@ -8,9 +10,9 @@ You need `gcc`, `CGO_ENABLED=1`, and X11 development libraries:
 
 ```bash
 # Debian/Ubuntu
-sudo apt install libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+sudo apt install libudev-dev libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
 # Fedora
-sudo dnf install mesa-libGL-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXext-devel
+sudo dnf install systemd-devel mesa-libGL-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXext-devel
 # Arch
 sudo pacman -S mesa libxrandr libxinerama libxcursor libxi libxext
 # Nix

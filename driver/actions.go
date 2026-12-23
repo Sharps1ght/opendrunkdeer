@@ -9,7 +9,7 @@ type RemapKey struct {
 // Action name constants for keys not physically present on G60 + all lighting/feature actions.
 // Values are the canonical actionLookup keys (backward-compatible with profile JSON).
 const (
-	KeyCtrlL = "CTRL_L"
+	KeyCtrlL  = "CTRL_L"
 	KeyShiftL = "SHIFT_L"
 	KeyAltL   = "ALT_L"
 	KeyWinL   = "WIN_L"
@@ -65,13 +65,13 @@ const (
 	KeyKpMult  = "KP_MULT"
 	KeyKpDiv   = "KP_DIV"
 
-	KeyVolUp  = "VOL_UP"
-	KeyVolDn  = "VOL_DN"
-	KeyMute   = "MUTE"
-	KeyPlay   = "PLAY"
-	KeyStop   = "STOP"
-	KeyPrev   = "PREV"
-	KeyNext   = "NEXT"
+	KeyVolUp = "VOL_UP"
+	KeyVolDn = "VOL_DN"
+	KeyMute  = "MUTE"
+	KeyPlay  = "PLAY"
+	KeyStop  = "STOP"
+	KeyPrev  = "PREV"
+	KeyNext  = "NEXT"
 
 	KeyMsL    = "MS_L"
 	KeyMsR    = "MS_R"
@@ -81,30 +81,30 @@ const (
 	KeyMsScrL = "MS_SCR_L"
 	KeyMsScrR = "MS_SCR_R"
 
-	KeyApp       = "APP"
-	KeyK45       = "K45"
-	KeyK56       = "K56"
-	KeyLoop      = "LOOP"
-	KeyNoLoop    = "NOLOOP"
-	KeyKana      = "KANA"
-	KeySlashK29  = "SLASH_K29"
-	KeyEurK45    = "EUR_K45"
+	KeyApp      = "APP"
+	KeyK45      = "K45"
+	KeyK56      = "K56"
+	KeyLoop     = "LOOP"
+	KeyNoLoop   = "NOLOOP"
+	KeyKana     = "KANA"
+	KeySlashK29 = "SLASH_K29"
+	KeyEurK45   = "EUR_K45"
 
-	KeyLightModeSw    = "LIGHT_SW"
-	KeyLightModeCycle = "LIGHT_CYCLE"
-	KeyLightModeNext  = "LIGHT_NEXT"
-	KeyLightModePrev  = "LIGHT_PREV"
-	KeyLightLumiInc   = "LIGHT_BR_INC"
-	KeyLightLumiDec   = "LIGHT_BR_DEC"
-	KeyLightSpeedInc  = "LIGHT_SP_INC"
-	KeyLightSpeedDec  = "LIGHT_SP_DEC"
+	KeyLightModeSw     = "LIGHT_SW"
+	KeyLightModeCycle  = "LIGHT_CYCLE"
+	KeyLightModeNext   = "LIGHT_NEXT"
+	KeyLightModePrev   = "LIGHT_PREV"
+	KeyLightLumiInc    = "LIGHT_BR_INC"
+	KeyLightLumiDec    = "LIGHT_BR_DEC"
+	KeyLightSpeedInc   = "LIGHT_SP_INC"
+	KeyLightSpeedDec   = "LIGHT_SP_DEC"
 	KeyLightColorCycle = "LIGHT_COLOR"
-	KeyLightPause     = "LIGHT_PAUSE"
-	KeyLightCtrl      = "LIGHT_CTRL"
-	KeyColorCtrl      = "COLOR_CTRL"
-	KeySpeedCtrl      = "SPEED_CTRL"
-	KeyBrCtrl         = "BR_CTRL"
-	KeyWinLock        = "WIN_LOCK"
+	KeyLightPause      = "LIGHT_PAUSE"
+	KeyLightCtrl       = "LIGHT_CTRL"
+	KeyColorCtrl       = "COLOR_CTRL"
+	KeySpeedCtrl       = "SPEED_CTRL"
+	KeyBrCtrl          = "BR_CTRL"
+	KeyWinLock         = "WIN_LOCK"
 
 	KeyRdt        = "RDT"
 	KeyLw         = "LW"
@@ -117,15 +117,15 @@ const (
 )
 
 var actionLookup = map[string]RemapKey{
-	KeyCtrlL:   {0xFC, 1, 1},
-	KeyShiftL:  {0xFC, 2, 1},
-	KeyAltL:    {0xFC, 4, 1},
-	KeyWinL:    {0xFC, 227, 0},
-	KeyCtrlR:   {0xFC, 16, 1},
-	KeyShiftR:  {0xFC, 32, 1},
-	KeyAltR:    {0xFC, 64, 1},
-	KeyFn1:     {0xFF, 0x80, 1},
-	KeyFn2:     {0xFE, 0x80, 1},
+	KeyCtrlL:  {0xFC, 1, 1},
+	KeyShiftL: {0xFC, 2, 1},
+	KeyAltL:   {0xFC, 4, 1},
+	KeyWinL:   {0xFC, 227, 0},
+	KeyCtrlR:  {0xFC, 16, 1},
+	KeyShiftR: {0xFC, 32, 1},
+	KeyAltR:   {0xFC, 64, 1},
+	KeyFn1:    {0xFF, 0x80, 1},
+	KeyFn2:    {0xFE, 0x80, 1},
 
 	"A": {0xFC, 0x04, 0}, "B": {0xFC, 0x05, 0},
 	"C": {0xFC, 0x06, 0}, "D": {0xFC, 0x07, 0},
@@ -147,24 +147,24 @@ var actionLookup = map[string]RemapKey{
 	"7": {0xFC, 0x24, 0}, "8": {0xFC, 0x25, 0},
 	"9": {0xFC, 0x26, 0}, "0": {0xFC, 0x27, 0},
 
-	"ENTER":   {0xFC, 0x28, 0},
-	"ESC":     {0xFC, 0x29, 0},
-	"BACK":    {0xFC, 0x2A, 0},
-	"TAB":     {0xFC, 0x2B, 0},
-	"SPACE":   {0xFC, 0x2C, 0},
-	"MINUS":   {0xFC, 0x2D, 0},
-	"PLUS":    {0xFC, 0x2E, 0},
-	"BRKTS_L": {0xFC, 0x2F, 0},
-	"BRKTS_R": {0xFC, 0x30, 0},
-	"COLON":   {0xFC, 0x33, 0},
-	"QOTATN":  {0xFC, 0x34, 0},
-	"TILDE":   {0xFC, 0x35, 0},
-	"COMMA":   {0xFC, 0x36, 0},
-	"PERIOD":  {0xFC, 0x37, 0},
-	"SLASH":   {0xFC, 0x38, 0},
+	"ENTER":     {0xFC, 0x28, 0},
+	"ESC":       {0xFC, 0x29, 0},
+	"BACK":      {0xFC, 0x2A, 0},
+	"TAB":       {0xFC, 0x2B, 0},
+	"SPACE":     {0xFC, 0x2C, 0},
+	"MINUS":     {0xFC, 0x2D, 0},
+	"PLUS":      {0xFC, 0x2E, 0},
+	"BRKTS_L":   {0xFC, 0x2F, 0},
+	"BRKTS_R":   {0xFC, 0x30, 0},
+	"COLON":     {0xFC, 0x33, 0},
+	"QOTATN":    {0xFC, 0x34, 0},
+	"TILDE":     {0xFC, 0x35, 0},
+	"COMMA":     {0xFC, 0x36, 0},
+	"PERIOD":    {0xFC, 0x37, 0},
+	"SLASH":     {0xFC, 0x38, 0},
 	KeySlashK29: {0xFC, 0x31, 0},
 	KeyEurK45:   {0xFC, 0x64, 0},
-	"CAPS":    {0xFC, 0x39, 0},
+	"CAPS":      {0xFC, 0x39, 0},
 
 	KeyF1: {0xFC, 0x3A, 0}, KeyF2: {0xFC, 0x3B, 0},
 	KeyF3: {0xFC, 0x3C, 0}, KeyF4: {0xFC, 0x3D, 0},
@@ -173,20 +173,20 @@ var actionLookup = map[string]RemapKey{
 	KeyF9: {0xFC, 0x42, 0}, KeyF10: {0xFC, 0x43, 0},
 	KeyF11: {0xFC, 0x44, 0}, KeyF12: {0xFC, 0x45, 0},
 
-	KeyPrint: {0xFC, 0x46, 0},
-	KeyScrlk: {0xFC, 0x47, 0},
-	KeyPause: {0xFC, 0x48, 0},
-	KeyIns:   {0xFC, 0x49, 0},
-	KeyHome:  {0xFC, 0x4A, 0},
-	KeyPgUp:  {0xFC, 0x4B, 0},
-	KeyDel:   {0xFC, 0x4C, 0},
-	KeyEnd:   {0xFC, 0x4D, 0},
-	KeyPgDn:  {0xFC, 0x4E, 0},
+	KeyPrint:    {0xFC, 0x46, 0},
+	KeyScrlk:    {0xFC, 0x47, 0},
+	KeyPause:    {0xFC, 0x48, 0},
+	KeyIns:      {0xFC, 0x49, 0},
+	KeyHome:     {0xFC, 0x4A, 0},
+	KeyPgUp:     {0xFC, 0x4B, 0},
+	KeyDel:      {0xFC, 0x4C, 0},
+	KeyEnd:      {0xFC, 0x4D, 0},
+	KeyPgDn:     {0xFC, 0x4E, 0},
 	KeyArrRight: {0xFC, 0x4F, 0},
-	KeyArrLeft: {0xFC, 0x50, 0},
-	KeyArrDown: {0xFC, 0x51, 0},
-	KeyArrUp:  {0xFC, 0x52, 0},
-	KeyApp:    {0xFC, 0x65, 0},
+	KeyArrLeft:  {0xFC, 0x50, 0},
+	KeyArrDown:  {0xFC, 0x51, 0},
+	KeyArrUp:    {0xFC, 0x52, 0},
+	KeyApp:      {0xFC, 0x65, 0},
 
 	KeyNums:    {0xFC, 0x53, 0},
 	KeyNum7:    {0xFC, 0x5F, 0},
@@ -227,44 +227,44 @@ var actionLookup = map[string]RemapKey{
 	KeyMsScrL: {0xB7, 0, 3},
 	KeyMsScrR: {0xB8, 0, 3},
 
-	KeyWinLock: {0xFB, 0x10, 2},
-	KeyRdt:     {0xFB, 0x4E, 2},
-	KeyLw:      {0xFB, 0x4F, 2},
-	KeyRt:      {0xFD, 0x20, 2},
-	KeyRtMatch: {0xFD, 0x0E, 2},
+	KeyWinLock:    {0xFB, 0x10, 2},
+	KeyRdt:        {0xFB, 0x4E, 2},
+	KeyLw:         {0xFB, 0x4F, 2},
+	KeyRt:         {0xFD, 0x20, 2},
+	KeyRtMatch:    {0xFD, 0x0E, 2},
 	KeyRtExtreme:  {0xFD, 0x30, 2},
 	KeyRtStandard: {0xFD, 0x32, 2},
 	KeyRtCompete:  {0xFD, 0x31, 2},
-	KeyTurbo:  {0xFD, 0x08, 2},
+	KeyTurbo:      {0xFD, 0x08, 2},
 
-	KeyLightModeSw:    {0xFB, 0x0E, 2},
-	KeyLightModeCycle: {0xFB, 0x00, 2},
-	KeyLightModeNext:  {0xFB, 0x01, 2},
-	KeyLightModePrev:  {0xFB, 0x02, 2},
-	KeyLightLumiInc:   {0xFB, 0x04, 2},
-	KeyLightLumiDec:   {0xFB, 0x05, 2},
-	KeyLightSpeedInc:  {0xFB, 0x07, 2},
-	KeyLightSpeedDec:  {0xFB, 0x08, 2},
+	KeyLightModeSw:     {0xFB, 0x0E, 2},
+	KeyLightModeCycle:  {0xFB, 0x00, 2},
+	KeyLightModeNext:   {0xFB, 0x01, 2},
+	KeyLightModePrev:   {0xFB, 0x02, 2},
+	KeyLightLumiInc:    {0xFB, 0x04, 2},
+	KeyLightLumiDec:    {0xFB, 0x05, 2},
+	KeyLightSpeedInc:   {0xFB, 0x07, 2},
+	KeyLightSpeedDec:   {0xFB, 0x08, 2},
 	KeyLightColorCycle: {0xFB, 0x09, 2},
-	KeyLightPause:     {0xFB, 0x0D, 2},
-	KeyLightCtrl:      {0xFB, 0x30, 2},
-	KeyColorCtrl:      {0xFB, 0x31, 2},
-	KeySpeedCtrl:      {0xFB, 0x32, 2},
-	KeyBrCtrl:         {0xFB, 0x33, 2},
+	KeyLightPause:      {0xFB, 0x0D, 2},
+	KeyLightCtrl:       {0xFB, 0x30, 2},
+	KeyColorCtrl:       {0xFB, 0x31, 2},
+	KeySpeedCtrl:       {0xFB, 0x32, 2},
+	KeyBrCtrl:          {0xFB, 0x33, 2},
 }
 
 var actionDisplayNames = map[string]string{
-	"VOL_UP":   "\U000F075D",
-	"VOL_DN":   "\U000F075E",
-	"PREV":     "\U000F04AE",
-	"NEXT":     "\U000F04AD",
-	"PLAY":     "\U000F040A",
-	"STOP":     "\U000F03E4",
-	"MUTE":     "\U000F075F",
-	"ARR_UP":   "\U0000F062",
-	"ARR_L": "\U0000F060",
+	"VOL_UP": "\U000F075D",
+	"VOL_DN": "\U000F075E",
+	"PREV":   "\U000F04AE",
+	"NEXT":   "\U000F04AD",
+	"PLAY":   "\U000F040A",
+	"STOP":   "\U000F03E4",
+	"MUTE":   "\U000F075F",
+	"ARR_UP": "\U0000F062",
+	"ARR_L":  "\U0000F060",
 	"ARR_DW": "\U0000F063",
-	"ARR_R": "\U0000F061",
+	"ARR_R":  "\U0000F061",
 
 	KeyLightModeSw:     "Light\nToggle",
 	KeyTurbo:           "Turbo\nToggle",
@@ -293,19 +293,19 @@ var actionDisplayNames = map[string]string{
 	KeyPgDn:            "Page\nDown",
 	KeyK45:             "\U000F01AD",
 
-	"MINUS":    "-",
-	"PLUS":     "=",
-	"BRKTS_L":  "[",
-	"BRKTS_R":  "]",
-	"COLON":    ";",
-	"QOTATN":   "'",
-	"TILDE":    "~",
-	"COMMA":    ",",
-	"PERIOD":   ".",
-	"SLASH":    "/",
-	"CAPS":     "Caps",
-	"LOOP":     "Loop",
-	"NOLOOP":   "No\nLoop",
+	"MINUS":   "-",
+	"PLUS":    "=",
+	"BRKTS_L": "[",
+	"BRKTS_R": "]",
+	"COLON":   ";",
+	"QOTATN":  "'",
+	"TILDE":   "~",
+	"COMMA":   ",",
+	"PERIOD":  ".",
+	"SLASH":   "/",
+	"CAPS":    "Caps",
+	"LOOP":    "Loop",
+	"NOLOOP":  "No\nLoop",
 
 	"ESC":   "Esc",
 	"TAB":   "Tab",

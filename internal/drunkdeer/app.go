@@ -106,6 +106,18 @@ func (a *App) cleanup() {
 	}
 }
 
+// needsDevice reports whether run has a command that talks to the keyboard.
+func (a *App) needsDevice() bool {
+	if a.args.Reset || a.args.Load != "" {
+		return true
+	}
+	switch a.args.Command {
+	case "preview-light", "sync-turbo", "set":
+		return true
+	}
+	return false
+}
+
 func (a *App) run() {
 	switch {
 	case a.args.Reset:
@@ -154,6 +166,11 @@ func (a *App) handleLoadProfile() {
 			a.controller.GetIdentity().KeyboardModel, config.Model)
 		os.Exit(1)
 	}
+	if config.Model == "" {
+		// Without a model the key names would be placed using the A75 layout,
+		// which puts some keys (ESC on the G60, for example) in the wrong slot.
+		config.Model = a.controller.GetIdentity().KeyboardModel
+	}
 
 	DEBUG("Model: %v | Turbo: %v | RT: %v | Default actuation: %v",
 		config.Model, config.Turbo, config.RapidTrigger.Enabled, config.DefaultActuation)
@@ -197,17 +214,33 @@ func (a *App) prepareKeySettings(config *Config) ([]byte, []byte, []byte) {
 	}
 
 	for key, value := range config.ActuationPoints {
-		i := driver.GetIndexByKey(key, config.Model)
+		i := keyIndexOrWarn(key, config.Model, "actuation point")
+		if i == -1 {
+			continue
+		}
 		actuations[i] = driver.ActuationFloatToByte(value)
 	}
 
 	for key, value := range config.RapidTriggers {
-		i := driver.GetIndexByKey(key, config.Model)
+		i := keyIndexOrWarn(key, config.Model, "rapid trigger")
+		if i == -1 {
+			continue
+		}
 		downstrokes[i] = driver.ActuationFloatToByte(value[0])
 		upstrokes[i] = driver.ActuationFloatToByte(value[1])
 	}
 
 	return actuations, downstrokes, upstrokes
+}
+
+// keyIndexOrWarn returns the firmware index of a key name for the model, or
+// -1 with a warning if the name is not part of that model's layout.
+func keyIndexOrWarn(key, model, setting string) int {
+	i := driver.GetIndexByKey(key, model)
+	if i == -1 {
+		color.HiYellow("Skipping %s for unknown key %q", setting, key)
+	}
+	return i
 }
 
 func parseHexColor(s string) [3]byte {
@@ -606,11 +639,17 @@ func (a *App) handleSet() {
 				upstrokes[i] = defUS
 			}
 			for key, val := range state.ActuationPoints {
-				i := driver.GetIndexByKey(key, model)
+				i := keyIndexOrWarn(key, model, "actuation point")
+				if i == -1 {
+					continue
+				}
 				actuations[i] = driver.ActuationFloatToByte(val)
 			}
 			for key, val := range state.RapidTriggers {
-				i := driver.GetIndexByKey(key, model)
+				i := keyIndexOrWarn(key, model, "rapid trigger")
+				if i == -1 {
+					continue
+				}
 				downstrokes[i] = driver.ActuationFloatToByte(val[0])
 				upstrokes[i] = driver.ActuationFloatToByte(val[1])
 			}
@@ -625,7 +664,11 @@ func (a *App) handleSet() {
 				color.HiRed("Usage: drunkdeer set rapidTrigger defaultDownstroke <value>")
 				os.Exit(1)
 			}
-			v, _ := strconv.ParseFloat(values[0], 32)
+			v, err := strconv.ParseFloat(values[0], 32)
+			if err != nil {
+				color.HiRed("Invalid defaultDownstroke value: %s", values[0])
+				os.Exit(1)
+			}
 			state.RapidTrigger.DefaultDownstroke = float32(v)
 			downstrokes := make([]byte, driver.LAYOUT_SIZE)
 			def := driver.ActuationFloatToByte(float32(v))
@@ -633,7 +676,10 @@ func (a *App) handleSet() {
 				downstrokes[i] = def
 			}
 			for key, val := range state.RapidTriggers {
-				i := driver.GetIndexByKey(key, model)
+				i := keyIndexOrWarn(key, model, "rapid trigger")
+				if i == -1 {
+					continue
+				}
 				downstrokes[i] = driver.ActuationFloatToByte(val[0])
 			}
 			a.controller.LoadDownstrokes(downstrokes)
@@ -644,7 +690,11 @@ func (a *App) handleSet() {
 				color.HiRed("Usage: drunkdeer set rapidTrigger defaultUpstroke <value>")
 				os.Exit(1)
 			}
-			v, _ := strconv.ParseFloat(values[0], 32)
+			v, err := strconv.ParseFloat(values[0], 32)
+			if err != nil {
+				color.HiRed("Invalid defaultUpstroke value: %s", values[0])
+				os.Exit(1)
+			}
 			state.RapidTrigger.DefaultUpstroke = float32(v)
 			upstrokes := make([]byte, driver.LAYOUT_SIZE)
 			def := driver.ActuationFloatToByte(float32(v))
@@ -652,7 +702,10 @@ func (a *App) handleSet() {
 				upstrokes[i] = def
 			}
 			for key, val := range state.RapidTriggers {
-				i := driver.GetIndexByKey(key, model)
+				i := keyIndexOrWarn(key, model, "rapid trigger")
+				if i == -1 {
+					continue
+				}
 				upstrokes[i] = driver.ActuationFloatToByte(val[1])
 			}
 			a.controller.LoadUpstrokes(upstrokes)
