@@ -350,10 +350,10 @@ type spriteRenderer struct {
 	minSize fyne.Size
 }
 
-func (r *spriteRenderer) Objects() []fyne.CanvasObject              { return []fyne.CanvasObject{r.inner} }
-func (r *spriteRenderer) Layout(s fyne.Size)                          { r.inner.Resize(s) }
-func (r *spriteRenderer) MinSize() fyne.Size                          { return r.minSize }
-func (r *spriteRenderer) Refresh()                                    { canvas.Refresh(r.inner) }
-func (r *spriteRenderer) ApplyTheme()                                 {}
-func (r *spriteRenderer) BackgroundColor() color.Color                { return color.Transparent }
-func (r *spriteRenderer) Destroy()                                    {}
+func (r *spriteRenderer) Objects() []fyne.CanvasObject { return []fyne.CanvasObject{r.inner} }
+func (r *spriteRenderer) Layout(s fyne.Size)           { r.inner.Resize(s) }
+func (r *spriteRenderer) MinSize() fyne.Size           { return r.minSize }
+func (r *spriteRenderer) Refresh()                     { canvas.Refresh(r.inner) }
+func (r *spriteRenderer) ApplyTheme()                  {}
+func (r *spriteRenderer) BackgroundColor() color.Color { return color.Transparent }
+func (r *spriteRenderer) Destroy()                     {}

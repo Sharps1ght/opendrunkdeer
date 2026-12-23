@@ -331,5 +331,3 @@ func (h *hBarTappable) Dragged(ev *fyne.DragEvent) {
 }
 
 func (h *hBarTappable) DragEnd() {}
-
-

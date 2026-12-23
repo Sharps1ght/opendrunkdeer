@@ -7,7 +7,7 @@ const (
 	CUSTOM_COLOR_PADDING = 0x80
 	COLORS_PER_PACKET    = 13
 	BYTES_PER_KEY        = 4
-	G60_LED_GRID_SIZE    = 61  // 61 physical keys on G60
+	G60_LED_GRID_SIZE    = 61 // 61 physical keys on G60
 )
 
 const (
@@ -29,26 +29,26 @@ const (
 // G60-specific LED mode sequence values
 // Derived from the webdriver's adjusted array indices (Math.max(0, arrayIndex - 2))
 const (
-	SEQUENCE_OFF           = 0x00
+	SEQUENCE_OFF            = 0x00
 	SEQUENCE_ROTATE_MARQUEE = 0x01 // 旋转跑灯 (rotating marquee)
-	SEQUENCE_WAVE          = 0x02 // 光谱波浪 (spectrum wave)
-	SEQUENCE_SURF_RIGHT  = 0x03 // 往右冲浪 (right surfing)
-	SEQUENCE_BREATH      = 0x04 // 呼吸 (breathing)
-	SEQUENCE_SURF_CENTER = 0x05 // 往中冲浪 (center surfing)
-	SEQUENCE_CYCLE       = 0x06 // 光谱循环 (spectrum cycle)
-	SEQUENCE_RIPPLE      = 0x07 // 按键涟漪 (key ripple)
-	SEQUENCE_ALWAYS      = 0x08 // 常亮 (always on)
-	SEQUENCE_PRESS       = 0x09 // 按下亮 (press to light)
-	SEQUENCE_SNAKE       = 0x0A // 往中间蛇形跑灯 (center snake)
-	SEQUENCE_FOUNTAIN    = 0x0B // 七彩喷泉 (color fountain)
-	SEQUENCE_LASER       = 0x0C // 按键激光 (key laser)
-	SEQUENCE_FISH        = 0x0D // 发光的鱼 (glowing fish)
-	SEQUENCE_SURF_CROSS  = 0x0E // 交叉冲浪 (cross surfing)
-	SEQUENCE_HEART       = 0x0F // 爱心 (heart)
-	SEQUENCE_TRAFFIC     = 0x10 // 交通 (traffic)
-	SEQUENCE_SNAKE_OLD   = 0x11 // 贪吃蛇 (snake)
-	SEQUENCE_RAINDROP    = 0x12 // 雨滴 (raindrop)
-	SEQUENCE_CUSTOM      = 0x13 // custom colors (turbo or standard)
+	SEQUENCE_WAVE           = 0x02 // 光谱波浪 (spectrum wave)
+	SEQUENCE_SURF_RIGHT     = 0x03 // 往右冲浪 (right surfing)
+	SEQUENCE_BREATH         = 0x04 // 呼吸 (breathing)
+	SEQUENCE_SURF_CENTER    = 0x05 // 往中冲浪 (center surfing)
+	SEQUENCE_CYCLE          = 0x06 // 光谱循环 (spectrum cycle)
+	SEQUENCE_RIPPLE         = 0x07 // 按键涟漪 (key ripple)
+	SEQUENCE_ALWAYS         = 0x08 // 常亮 (always on)
+	SEQUENCE_PRESS          = 0x09 // 按下亮 (press to light)
+	SEQUENCE_SNAKE          = 0x0A // 往中间蛇形跑灯 (center snake)
+	SEQUENCE_FOUNTAIN       = 0x0B // 七彩喷泉 (color fountain)
+	SEQUENCE_LASER          = 0x0C // 按键激光 (key laser)
+	SEQUENCE_FISH           = 0x0D // 发光的鱼 (glowing fish)
+	SEQUENCE_SURF_CROSS     = 0x0E // 交叉冲浪 (cross surfing)
+	SEQUENCE_HEART          = 0x0F // 爱心 (heart)
+	SEQUENCE_TRAFFIC        = 0x10 // 交通 (traffic)
+	SEQUENCE_SNAKE_OLD      = 0x11 // 贪吃蛇 (snake)
+	SEQUENCE_RAINDROP       = 0x12 // 雨滴 (raindrop)
+	SEQUENCE_CUSTOM         = 0x13 // custom colors (turbo or standard)
 )
 
 // Color index values for G60
@@ -129,7 +129,7 @@ var g60Layout = newLayout([LAYOUT_SIZE]string{
 	86: "Z", 87: "X", 88: "C", 89: "V",
 	90: "B", 91: "N", 92: "M",
 	93: "COMMA", 94: "PERIOD", 95: "SLASH",
-	97: "SHF_R",
+	97:  "SHF_R",
 	105: "CTRL_L", 106: "WIN_L", 107: "ALT_L",
 	111: "SPACE",
 	115: "ALT_R", 116: "FN", 117: "MENU", 118: "CTRL_R",
@@ -151,9 +151,9 @@ var g65Layout = newLayout([LAYOUT_SIZE]string{
 	86: "Z", 87: "X", 88: "C", 89: "V",
 	90: "B", 91: "N", 92: "M",
 	93: "COMMA", 94: "PERIOD", 95: "SLASH",
-	96: "SHF_R",
-	97: "ARR_UP",
-	98: "PGDN",
+	96:  "SHF_R",
+	97:  "ARR_UP",
+	98:  "PGDN",
 	105: "CTRL_L", 106: "WIN_L", 107: "ALT_L",
 	111: "SPACE",
 	114: "ALT_R", 115: "FN", 116: "MENU",
@@ -182,9 +182,9 @@ var g75Layout = newLayout([LAYOUT_SIZE]string{
 	84: "SHF_L",
 	86: "Z", 87: "X", 88: "C", 89: "V", 90: "B", 91: "N", 92: "M",
 	93: "COMMA", 94: "PERIOD", 95: "SLASH",
-	96: "SHF_R",
-	97: "ARR_UP",
-	99: "END",
+	96:  "SHF_R",
+	97:  "ARR_UP",
+	99:  "END",
 	105: "CTRL_L", 106: "WIN_L", 107: "ALT_L",
 	111: "SPACE",
 	114: "ALT_R", 115: "FN",
