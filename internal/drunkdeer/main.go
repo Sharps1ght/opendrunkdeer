@@ -22,6 +22,14 @@ func Run() {
 		debuglog.Enable(dir)
 	}
 	app.handleArgs()
+
+	// Print the command list without opening the keyboard, so a missing or
+	// mistyped command still shows help when no keyboard is plugged in.
+	if !app.needsDevice() {
+		app.showHelp()
+		return
+	}
+
 	app.setupDevice()
 
 	defer app.cleanup()

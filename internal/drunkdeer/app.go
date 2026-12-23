@@ -106,6 +106,18 @@ func (a *App) cleanup() {
 	}
 }
 
+// needsDevice reports whether run has a command that talks to the keyboard.
+func (a *App) needsDevice() bool {
+	if a.args.Reset || a.args.Load != "" {
+		return true
+	}
+	switch a.args.Command {
+	case "preview-light", "sync-turbo", "set":
+		return true
+	}
+	return false
+}
+
 func (a *App) run() {
 	switch {
 	case a.args.Reset:
