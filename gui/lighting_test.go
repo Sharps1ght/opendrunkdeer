@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
+	"github.com/2xxn/cli-drunkdeer/driver"
 	kbwidget "github.com/2xxn/cli-drunkdeer/gui/widget"
 )
 
@@ -42,7 +43,7 @@ func TestA75TurboStartupAndToggle(t *testing.T) {
 		return nil
 	}}
 	defer writes.cancelPending()
-	setupWindow(window, dir, "A75", "", false, writes)
+	setupWindow(window, dir, &driver.DDKeyboardIdentity{KeyboardModel: "A75"}, "", false, writes)
 	window.Show()
 	var turbo *widget.Check
 	var hex *widget.Entry

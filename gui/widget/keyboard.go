@@ -119,6 +119,9 @@ type KeyboardWidget struct {
 	fontFaces          map[int]font.Face
 	defaultKeyColor    color.Color
 	customColors       map[int]color.Color
+	keyDetails         []KeyDetails
+	travel             map[int]string
+	idleTravel         string
 	onSelectionChanged func()
 	remapMode     string
 	remappedKeys  map[int]bool
@@ -173,6 +176,43 @@ func (k *KeyboardWidget) SetModel(model string) {
 	k.Refresh()
 }
 
+type KeyDetails struct {
+	Actuation, Down, Up string
+}
+
+// SetKeyDetails accepts formatted distances indexed by firmware key position.
+// Passing nil restores the compact keyboard.
+func (k *KeyboardWidget) SetKeyDetails(details []KeyDetails) {
+	k.keyDetails = details
+	k.Refresh()
+}
+
+// SetTravel switches the tester keyboard to a read-only live display.
+func (k *KeyboardWidget) SetTravel(values map[int]string, digits int) {
+	k.travel = values
+	k.idleTravel = strconv.FormatFloat(0, 'f', digits, 64)
+	k.Refresh()
+}
+
+func (k *KeyboardWidget) ResetTravel() {
+	clear(k.travel)
+	k.Refresh()
+}
+
+const travelHeight = 22
+
+func (k *KeyboardWidget) displayLayout() LayoutDef {
+	ld := k.layout
+	if len(k.keyDetails) > 0 {
+		ld.UnitSize = 82
+		ld.RowHeight = 86
+	}
+	if k.travel != nil {
+		ld.RowHeight += travelHeight
+	}
+	return ld
+}
+
 func (k *KeyboardWidget) SelectedKeys() []int {
 	var keys []int
 	for v := range k.selected {
@@ -204,7 +244,7 @@ func (k *KeyboardWidget) SetOnSelectionChanged(f func()) {
 }
 
 func (k *KeyboardWidget) keyAt(x, y int) int {
-	ld := k.layout
+	ld := k.displayLayout()
 	yy := 0
 	for _, row := range ld.Rows {
 		xx := 0
@@ -222,6 +262,9 @@ func (k *KeyboardWidget) keyAt(x, y int) int {
 }
 
 func (k *KeyboardWidget) Tapped(ev *fyne.PointEvent) {
+	if k.travel != nil {
+		return
+	}
 	v := k.keyAt(int(ev.Position.X), int(ev.Position.Y))
 	if v == -1 {
 		return
@@ -242,6 +285,9 @@ func (k *KeyboardWidget) MouseIn(ev *desktop.MouseEvent) {
 }
 
 func (k *KeyboardWidget) MouseMoved(ev *desktop.MouseEvent) {
+	if k.travel != nil {
+		return
+	}
 	v := k.keyAt(int(ev.Position.X), int(ev.Position.Y))
 	if v != k.hoveredKey {
 		k.hoveredKey = v
@@ -257,6 +303,9 @@ func (k *KeyboardWidget) MouseOut() {
 }
 
 func (k *KeyboardWidget) Dragged(ev *fyne.DragEvent) {
+	if k.travel != nil {
+		return
+	}
 	if !k.dragging {
 		k.dragging = true
 		k.dragAnchor = ev.Position
@@ -281,7 +330,7 @@ func (k *KeyboardWidget) Dragged(ev *fyne.DragEvent) {
 	for v := range k.dragStartSelected {
 		k.selected[v] = true
 	}
-	ld := k.layout
+	ld := k.displayLayout()
 	yy := 0
 	for _, row := range ld.Rows {
 		xx := 0
@@ -373,7 +422,7 @@ func optimalSizeAndWrap(label string, kw, kh int, faces map[int]font.Face) (int,
 }
 
 func (k *KeyboardWidget) draw(w, h int) image.Image {
-	ld := k.layout
+	ld := k.displayLayout()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	kr := 5
 
@@ -409,6 +458,10 @@ func (k *KeyboardWidget) draw(w, h int) image.Image {
 				textCol = color.RGBA{0xff, 0xff, 0xff, 0xff}
 			}
 
+			travel := k.travel[key.Value]
+			if travel != "" {
+				keyCol = color.RGBA{0x00, 0x92, 0x89, 0xff}
+			}
 			drawRoundedRect(img, x, y, kw, kh, kr, keyCol, sel || hov)
 
 			label := key.Name
@@ -419,8 +472,37 @@ func (k *KeyboardWidget) draw(w, h int) image.Image {
 					label = "-"
 				}
 			}
-			optSize, displayLabel := optimalSizeAndWrap(label, kw, kh, k.fontFaces)
-			drawCenteredText(img, displayLabel, x, y, kw, kh, textCol, k.fontFaces[optSize])
+			// Reserve the same space on idle keys so the settings never move.
+			settingsH := kh
+			if k.travel != nil {
+				settingsH -= travelHeight
+				if travel == "" {
+					travel = k.idleTravel
+				}
+				liveColor := color.RGBA{0xff, 0xe7, 0x80, 0xff}
+				drawCenteredText(img, travel, x, y+settingsH-2, kw, travelHeight, liveColor, k.fontFaces[16])
+			}
+			labelH := settingsH
+			if key.Value >= 0 && key.Value < len(k.keyDetails) {
+				details := k.keyDetails[key.Value]
+				half := int(ld.UnitSize) / 2
+				size := 14
+				for size > 12 && font.MeasureString(k.fontFaces[size], details.Actuation).Ceil() > half-7 {
+					size--
+				}
+				face := k.fontFaces[size]
+				labelH -= 28
+				if details.Down != "" {
+					labelH -= 22
+					// Keep the triangle centered even on wide keys like Space.
+					mid := x + kw/2
+					drawCenteredText(img, details.Down, mid-half, y+settingsH-24, half, 20, textCol, face)
+					drawCenteredText(img, details.Up, mid, y+settingsH-24, half, 20, textCol, face)
+				}
+				drawCenteredText(img, details.Actuation, x, y+labelH, kw, 22, textCol, face)
+			}
+			optSize, displayLabel := optimalSizeAndWrap(label, kw, labelH, k.fontFaces)
+			drawCenteredText(img, displayLabel, x, y, kw, labelH, textCol, k.fontFaces[optSize])
 
 			x += kw + int(ld.Gap)
 		}
@@ -554,7 +636,7 @@ func (r *keyboardRenderer) Layout(s fyne.Size) {
 }
 
 func (r *keyboardRenderer) MinSize() fyne.Size {
-	ld := r.widget.layout
+	ld := r.widget.displayLayout()
 	w := 0
 	for _, row := range ld.Rows {
 		rw := 0

@@ -1,6 +1,7 @@
 package drunkdeer
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -112,22 +113,46 @@ func grabDeviceIdentity(deviceInfo *hid.DeviceInfo, debug bool) (*driver.DDKeybo
 	return identity, nil
 }
 
-// ConnectedKeyboardModel probes the same device that the CLI targets by default.
-func ConnectedKeyboardModel(debug bool) (string, error) {
+// ConnectedKeyboard probes the same device that the CLI targets by default.
+func ConnectedKeyboard(debug bool) (*driver.DDKeyboardIdentity, error) {
 	if err := hid.Init(); err != nil {
-		return "", err
+		return nil, err
 	}
 	defer hid.Exit()
 
 	devices := FindDrunkDeerDevices()
 	if len(devices) == 0 {
-		return "", nil
+		return nil, nil
 	}
-	identity, err := grabDeviceIdentity(&devices[0], debug)
+	return grabDeviceIdentity(&devices[0], debug)
+}
+
+// TrackTravel checks the connected model again before starting a live test.
+func TrackTravel(ctx context.Context, model string, update func(driver.TravelFrame, driver.Precision)) error {
+	if err := hid.Init(); err != nil {
+		return err
+	}
+	defer hid.Exit()
+	device, err := getDevice(0)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return identity.KeyboardModel, nil
+	defer device.Close()
+	controller := driver.NewDrunkDeerController(device)
+	defer controller.Close()
+	id := controller.GetIdentityContext(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err := controller.ReadError(); err != nil {
+		return err
+	}
+	if id == nil || id.KeyboardModel != model {
+		return fmt.Errorf("could not verify the connected %s", model)
+	}
+	return controller.TrackTravel(ctx, func(frame driver.TravelFrame) {
+		update(frame, id.Precision)
+	})
 }
 
 func (a *App) getConfig(loadPath string) *Config {

@@ -2,9 +2,11 @@ package driver
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -14,10 +16,16 @@ import (
 )
 
 func (d *DrunkDeerController) GetIdentity() *DDKeyboardIdentity {
+	return d.GetIdentityContext(context.Background())
+}
+
+func (d *DrunkDeerController) GetIdentityContext(ctx context.Context) *DDKeyboardIdentity {
 	if d.identity.Load() == nil {
 		d.SendIdentity()
 		select {
 		case <-d.identSig:
+		case <-ctx.Done():
+			return nil
 		case <-d.readFailed:
 			return nil
 		case <-time.After(5 * time.Second):
@@ -148,10 +156,9 @@ func (d *DrunkDeerController) ModifyAllActuations(actuation byte) {
 // #endregion
 
 func (d *DrunkDeerController) WriteDefaults() {
-	actuations := make([]byte, KEYS_PER_ROW)
-	for i := 0; i < KEYS_PER_ROW; i++ {
-		actuations[i] = DEFAULT_ACTUATION
-	}
+	d.ModifyAllActuations(d.GetIdentity().Precision.EncodeActuation(2))
+	clear(d.downstrokes)
+	clear(d.upstrokes)
 
 	d.Log("Writing defaults")
 	d.SendLEDModeDisable()
@@ -203,6 +210,7 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 		identSig:    make(chan struct{}, 1),
 		remapAck:    make(chan struct{}, 1),
 		turboAck:    make(chan []byte, 1),
+		tracking:    make(chan []byte, 3),
 		readFailed:  make(chan struct{}),
 		packetChan:  make(chan DDPacket),
 		packetQueue: make(chan []byte, 10),
@@ -295,6 +303,14 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 	for p := range d.packetChan {
 		i += 1
 
+		// Physical travel samples are for the live tester only, even in debug mode.
+		if p.Packet == PACKET_KEYTRACKING {
+			select {
+			case d.tracking <- p.Data:
+			default:
+			}
+			continue
+		}
 		d.Log("%d Packet received: %02x%x", i, p.Packet, p.Data)
 		switch p.Packet {
 		case PACKET_IDENTITY:
@@ -316,11 +332,14 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 
 			versionBytes := p.Data[6:8]
 			model, keyboardType := DetectKeyboardModel(p.Data[3:6])
-			version := int(uint16(versionBytes[0]) | uint16(versionBytes[1])<<8)
+			// The web driver concatenates the decimal version components.
+			version, _ := strconv.Atoi(fmt.Sprintf("%d%d", versionBytes[1], versionBytes[0]))
+			precision := keyboardPrecision(keyboardType, version, len(p.Data) > 24 && p.Data[24] != 0)
 			ident := DDKeyboardIdentity{
 				KeyboardModel:   model,
-				KeyboardType:    uint8(keyboardType),
-				FirmwareVersion: fmt.Sprintf("0.0%v", version),
+				KeyboardType:    keyboardType,
+				Precision:       precision,
+				FirmwareVersion: fmt.Sprintf("0.%03d", version),
 				RapidTrigger:    p.Data[15] != 0,
 				Turbo:           p.Data[14] != 0,
 			}
@@ -335,6 +354,8 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 			}
 			d.Log("Identity: model=%s firmware=%s Turbo=%t Rapid Trigger=%t",
 				model, ident.FirmwareVersion, ident.Turbo, ident.RapidTrigger)
+			d.Log("B6 precision: x%d step=%g mm actuation=%g..%g mm RT Up=0..%g mm RT Down=0..max(0,%g-actuation) mm",
+				precision.Scale(), precision.Step(), MinActuation, precision.MaxActuation(), precision.MaxRT(), precision.MaxRT())
 			d.identity.Store(&ident)
 			select {
 			case d.identSig <- struct{}{}:
@@ -359,7 +380,6 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 			}
 		case PACKET_MODIFYKEY:
 			d.Log("Modify key packet received: %x", p.Data)
-		case PACKET_KEYTRACKING:
 		default:
 			d.Log("Unknown packet type: %x", p.Packet)
 			d.Log("Data: %x", p.Data)

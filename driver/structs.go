@@ -37,6 +37,7 @@ type DrunkDeerController struct {
 	packetQueue chan []byte
 	remapAck    chan struct{}
 	turboAck    chan []byte
+	tracking    chan []byte
 	readFailed  chan struct{}
 	readErr     error // published by closing readFailed
 	writeErr    error // reporter's first failure; read after packetWg.Wait
@@ -66,7 +67,8 @@ type DDLight struct {
 
 type DDKeyboardIdentity struct {
 	KeyboardModel string
-	KeyboardType  uint8
+	KeyboardType  int
+	Precision     Precision
 
 	FirmwareVersion string
 	Turbo           bool

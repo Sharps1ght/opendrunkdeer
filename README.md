@@ -63,17 +63,38 @@ drunkdeer set <section> <subsection> <value>    # apply a setting according to .
 
 Use `--debug` (or `-d`) with the GUI or CLI, for example `drunkdeer gui --debug` or `drunkdeer --debug list`. Each debug launch starts a fresh `debug.log` next to `drunkdeer.exe` on Windows or at `~/.config/drunkdeer/debug.log` on Linux. GUI previews and Apply commands share the session log. Go runtime crash reports append to `crash.log` in the same directory. Without the flag, both logs are left untouched.
 
+Hover over **Theme** in the upper-right corner to choose **System** (default), **Light**, or **Dark**. The theme changes immediately and is remembered across launches, independently of keyboard profiles.
+
+Each key shows its actuation point in millimeters below the key name. With Rapid Trigger enabled, **RT Down** appears at the bottom left and **RT Up** at the bottom right. These are the current profile’s effective values, including overrides and firmware travel limits. They update as you edit, before you click **Apply**.
+
 Opening the GUI displays the saved lighting without sending it to the keyboard. The keyboard previews lighting one second after the last manual profile switch or lighting edit. In **Custom Light**, select keys and use **Color...** to preview a color. **Cancel** restores their previous colors.
 
 Clicking **Turbo** immediately switches the keyboard's Turbo mode while preserving its current Rapid Trigger setting. After the keyboard confirms the switch, the GUI sends **Custom Light** with one hex color for the whole keyboard, or restores the previous effect when Turbo is turned off. Opening or selecting a profile does not switch Turbo. Use **Apply** to activate the selected profile's Turbo setting.
 
 Use **Apply** to send the full profile, including Turbo mode, actuation, Rapid Trigger and remaps. Use **Save** to keep edits in the profile JSON.
 
+### Testing keys
+
+Click **Test keys** to start a session. Each key keeps the same actuation and Rapid Trigger values as the editor, including unapplied edits. The yellow number below the settings shows travel in millimeters, including zero at rest. Only moving keys light up. The sidebar shows the last 200 timestamped presses and releases received by the focused window, ignoring automatic repeats.
+
+Travel is sampled separately from window events. A partial press can move a key without triggering it, and a remap can produce a different key name. Window events can come from any keyboard, even when hardware travel is unavailable.
+
+**Pause** stops testing and keeps the results. Switching away from the app also pauses testing; click **Resume** to continue. **Clear** resets the history. **Stop testing** returns to the editor and discards the session. Events and travel samples stay in memory and are excluded from `debug.log`.
+
 **NOTE:** ```color(s)``` are NOT RECOMMENDED to be set via ```drunkdeer set``` due to the way configuration is handled.
 
 ## Config File structure
 
-Speed and brightness must be between 0 and 9 inside of .json (where 9 is max), direction must be 0, 1 or 2. Actuation point should be between 0.2mm and 3.8mm for the best experience.
+Speed and brightness must be between 0 and 9 inside of .json (where 9 is max), direction must be 0, 1 or 2.
+
+Actuation and Rapid Trigger distances are stored in millimeters. The keyboard's firmware determines the wire units. Run `drunkdeer --debug list` to see the detected scale and adjustment step.
+
+| Firmware | Actuation | RT Up | Step |
+|---|---|---|---|
+| Legacy | 0.2–3.3 mm | 0–3.1 mm | 0.1 mm |
+| G60 ≥ 0.021, G65 ≥ 0.019, G75 ≥ 0.013, A75 ≥ 0.035, A75 Pro ≥ 0.017 | 0.2–2.0 mm | 0–2.0 mm | 0.01 mm if advertised, otherwise 0.1 mm |
+
+RT Down starts at zero and is limited to the RT Up maximum minus the key's actuation point, with a floor of zero. For example, on G60 firmware 0.020, a 2.9 mm actuation leaves 0.2 mm for RT Down. Group edits use the smallest available travel in the selection. Changing one direction on a key inherits the other direction from the defaults unless the key already has an override. A stored zero is an explicit value.
 
 ```json
 {
@@ -105,7 +126,7 @@ Speed and brightness must be between 0 and 9 inside of .json (where 9 is max), d
         "A": 0.2,
         "S": 0.2,
         "D": 0.2,
-        "CAPS": 3.8
+        "CAPS": 2.0
     },
     "rapidTriggers": {
         "W": [0.2, 0.2],

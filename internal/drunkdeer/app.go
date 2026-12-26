@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -158,7 +159,9 @@ func (a *App) handleLoadProfile() {
 	DEBUG("Model: %v | Turbo: %v | RT: %v | Default actuation: %v",
 		config.Model, config.Turbo, config.RapidTrigger.Enabled, config.DefaultActuation)
 
-	actuations, downstrokes, upstrokes := a.prepareKeySettings(config)
+	identity := a.controller.GetIdentity()
+	config.Model = identity.KeyboardModel
+	actuations, downstrokes, upstrokes := prepareKeySettings(config, identity.Precision)
 
 	DEBUG("prepareKeySettings: %v", time.Since(t0))
 	t1 := time.Now()
@@ -181,14 +184,30 @@ func (a *App) handleLoadProfile() {
 	DEBUG("Total load time: %v", time.Since(t0))
 }
 
-func (a *App) prepareKeySettings(config *Config) ([]byte, []byte, []byte) {
+func prepareKeySettings(config *Config, precision driver.Precision) ([]byte, []byte, []byte) {
+	actuations, downstrokes, upstrokes := config.EffectiveKeySettings(precision)
+	defaultAct := precision.EncodeActuation(config.DefaultActuation)
+	defaultDS := precision.EncodeRT(config.RapidTrigger.DefaultDownstroke)
+	defaultUS := precision.EncodeRT(config.RapidTrigger.DefaultUpstroke)
+	effectiveDS := min(defaultDS, precision.DownLimit(defaultAct))
+	DEBUG("B6 defaults: actuation=%d RT Down=%d RT Up=%d (x%d)", defaultAct, effectiveDS, defaultUS, precision.Scale())
+	for i, act := range actuations {
+		if act != defaultAct || downstrokes[i] != effectiveDS || upstrokes[i] != defaultUS {
+			DEBUG("B6 key %d: actuation=%d RT Down=%d RT Up=%d", i, act, downstrokes[i], upstrokes[i])
+		}
+	}
+	return actuations, downstrokes, upstrokes
+}
+
+// EffectiveKeySettings resolves profile overrides and travel limits in firmware
+// units for both the keyboard preview and the B6 reports.
+func (config *Config) EffectiveKeySettings(precision driver.Precision) ([]byte, []byte, []byte) {
 	actuations := make([]byte, driver.LAYOUT_SIZE)
 	downstrokes := make([]byte, driver.LAYOUT_SIZE)
 	upstrokes := make([]byte, driver.LAYOUT_SIZE)
-
-	defaultAct := driver.ActuationFloatToByte(config.DefaultActuation)
-	defaultDS := driver.ActuationFloatToByte(config.RapidTrigger.DefaultDownstroke)
-	defaultUS := driver.ActuationFloatToByte(config.RapidTrigger.DefaultUpstroke)
+	defaultAct := precision.EncodeActuation(config.DefaultActuation)
+	defaultDS := precision.EncodeRT(config.RapidTrigger.DefaultDownstroke)
+	defaultUS := precision.EncodeRT(config.RapidTrigger.DefaultUpstroke)
 
 	for i := range actuations {
 		actuations[i] = defaultAct
@@ -197,14 +216,19 @@ func (a *App) prepareKeySettings(config *Config) ([]byte, []byte, []byte) {
 	}
 
 	for key, value := range config.ActuationPoints {
-		i := driver.GetIndexByKey(key, config.Model)
-		actuations[i] = driver.ActuationFloatToByte(value)
+		if i, ok := driver.ResolveKeyToIndex(key, config.Model); ok {
+			actuations[i] = precision.EncodeActuation(value)
+		}
 	}
 
 	for key, value := range config.RapidTriggers {
-		i := driver.GetIndexByKey(key, config.Model)
-		downstrokes[i] = driver.ActuationFloatToByte(value[0])
-		upstrokes[i] = driver.ActuationFloatToByte(value[1])
+		if i, ok := driver.ResolveKeyToIndex(key, config.Model); ok {
+			downstrokes[i] = precision.EncodeRT(value[0])
+			upstrokes[i] = precision.EncodeRT(value[1])
+		}
+	}
+	for i, act := range actuations {
+		downstrokes[i] = min(downstrokes[i], precision.DownLimit(act))
 	}
 
 	return actuations, downstrokes, upstrokes
@@ -418,6 +442,14 @@ func (a *App) saveSetState(cfg *Config) {
 	os.WriteFile(path, data, 0644)
 }
 
+func parseDistance(value string) float32 {
+	mm, err := strconv.ParseFloat(value, 32)
+	if err != nil || math.IsNaN(mm) || math.IsInf(mm, 0) || mm < 0 {
+		handleError("Invalid distance", fmt.Errorf("expected a non-negative number of millimeters, got %q", value))
+	}
+	return float32(mm)
+}
+
 func (a *App) handleSet() {
 	args := a.args.CmdValue
 	if len(args) < 2 {
@@ -430,6 +462,8 @@ func (a *App) handleSet() {
 	values := args[2:]
 	model := a.controller.GetIdentity().KeyboardModel
 	state := a.loadSetState()
+	state.Model = model
+	precision := a.controller.GetIdentity().Precision
 
 	switch section {
 	case "turbo":
@@ -440,22 +474,12 @@ func (a *App) handleSet() {
 		color.HiGreen("Turbo = %v", v)
 
 	case "defaultActuation":
-		v, err := strconv.ParseFloat(key, 32)
-		if err != nil {
-			color.HiRed("Invalid actuation value: %s", key)
-			os.Exit(1)
-		}
-		state.DefaultActuation = float32(v)
-		b := driver.ActuationFloatToByte(float32(v))
-		for row := uint8(0); row < 3; row++ {
-			keys := make([]byte, 59)
-			for i := range keys {
-				keys[i] = b
-			}
-			a.controller.SendModifyRow(row, keys)
-		}
+		state.DefaultActuation = parseDistance(key)
+		b := precision.EncodeActuation(state.DefaultActuation)
+		actuations, _, _ := prepareKeySettings(state, precision)
+		a.controller.LoadActuations(actuations)
 		a.flushSettings()
-		color.HiGreen("Default actuation = %.1fmm", v)
+		color.HiGreen("Default actuation = %.2fmm", float64(b)/float64(precision.Scale()))
 
 	case "light":
 		switch key {
@@ -557,16 +581,13 @@ func (a *App) handleSet() {
 			color.HiRed("Usage: drunkdeer set actuationPoints <key> <value>")
 			os.Exit(1)
 		}
-		v, err := strconv.ParseFloat(values[0], 32)
-		if err != nil {
-			color.HiRed("Invalid actuation value: %s", values[0])
-			os.Exit(1)
-		}
+		v := parseDistance(values[0])
 		for _, name := range splitKeys(key) {
-			state.ActuationPoints[strings.TrimSpace(name)] = float32(v)
+			state.ActuationPoints[strings.TrimSpace(name)] = v
 		}
-		b := driver.ActuationFloatToByte(float32(v))
-		rows := [3][]byte{{}, {}, {}}
+		b := precision.EncodeActuation(v)
+		actuations, _, _ := prepareKeySettings(state, precision)
+		var rows [3]bool
 		for _, name := range splitKeys(key) {
 			name = strings.TrimSpace(name)
 			idx, ok := driver.ResolveKeyToIndex(name, model)
@@ -574,50 +595,27 @@ func (a *App) handleSet() {
 				color.HiRed("Unknown key: %s", name)
 				os.Exit(1)
 			}
-			row := idx / 59
-			col := idx % 59
-			if rows[row] == nil {
-				rows[row] = make([]byte, 59)
-			}
-			rows[row][col] = b
+			rows[idx/driver.KEYS_PER_ROW] = true
 		}
 		for r := uint8(0); r < 3; r++ {
-			if rows[r] != nil {
-				a.controller.SendModifyRow(r, rows[r])
+			if rows[r] {
+				start := int(r) * driver.KEYS_PER_ROW
+				end := min(start+driver.KEYS_PER_ROW, driver.LAYOUT_SIZE)
+				a.controller.SendModifyRow(r, actuations[start:end])
 			}
 		}
 		a.flushSettings()
-		color.HiGreen("Actuation %s = %.1fmm", key, v)
+		color.HiGreen("Actuation %s = %.2fmm", key, float64(b)/float64(precision.Scale()))
 
 	case "rapidTrigger":
 		if key == "enabled" {
 			v := len(values) > 0 && (strings.ToLower(values[0]) == "true" || values[0] == "1")
 			state.RapidTrigger.Enabled = v
-			enabled := v
-			actuations := make([]byte, driver.LAYOUT_SIZE)
-			downstrokes := make([]byte, driver.LAYOUT_SIZE)
-			upstrokes := make([]byte, driver.LAYOUT_SIZE)
-			defAct := driver.ActuationFloatToByte(state.DefaultActuation)
-			defDS := driver.ActuationFloatToByte(state.RapidTrigger.DefaultDownstroke)
-			defUS := driver.ActuationFloatToByte(state.RapidTrigger.DefaultUpstroke)
-			for i := range actuations {
-				actuations[i] = defAct
-				downstrokes[i] = defDS
-				upstrokes[i] = defUS
-			}
-			for key, val := range state.ActuationPoints {
-				i := driver.GetIndexByKey(key, model)
-				actuations[i] = driver.ActuationFloatToByte(val)
-			}
-			for key, val := range state.RapidTriggers {
-				i := driver.GetIndexByKey(key, model)
-				downstrokes[i] = driver.ActuationFloatToByte(val[0])
-				upstrokes[i] = driver.ActuationFloatToByte(val[1])
-			}
+			actuations, downstrokes, upstrokes := prepareKeySettings(state, precision)
 			a.controller.LoadActuations(actuations)
 			a.controller.LoadDownstrokes(downstrokes)
 			a.controller.LoadUpstrokes(upstrokes)
-			a.controller.SendRapidTriggerTurbo(enabled, a.controller.GetIdentity().Turbo)
+			a.controller.SendRapidTriggerTurbo(v, a.controller.GetIdentity().Turbo)
 			a.flushSettings()
 			color.HiGreen("Rapid Trigger = %v", v)
 		} else if key == "defaultDownstroke" {
@@ -625,80 +623,58 @@ func (a *App) handleSet() {
 				color.HiRed("Usage: drunkdeer set rapidTrigger defaultDownstroke <value>")
 				os.Exit(1)
 			}
-			v, _ := strconv.ParseFloat(values[0], 32)
-			state.RapidTrigger.DefaultDownstroke = float32(v)
-			downstrokes := make([]byte, driver.LAYOUT_SIZE)
-			def := driver.ActuationFloatToByte(float32(v))
-			for i := range downstrokes {
-				downstrokes[i] = def
-			}
-			for key, val := range state.RapidTriggers {
-				i := driver.GetIndexByKey(key, model)
-				downstrokes[i] = driver.ActuationFloatToByte(val[0])
-			}
+			state.RapidTrigger.DefaultDownstroke = parseDistance(values[0])
+			_, downstrokes, _ := prepareKeySettings(state, precision)
 			a.controller.LoadDownstrokes(downstrokes)
 			a.flushSettings()
-			color.HiGreen("Rapid trigger default downstroke = %.1fmm", v)
+			limit := precision.DownLimit(precision.EncodeActuation(state.DefaultActuation))
+			effective := min(limit, precision.EncodeRT(state.RapidTrigger.DefaultDownstroke))
+			color.HiGreen("Rapid trigger default downstroke = %.2fmm", float64(effective)/float64(precision.Scale()))
 		} else if key == "defaultUpstroke" {
 			if len(values) < 1 {
 				color.HiRed("Usage: drunkdeer set rapidTrigger defaultUpstroke <value>")
 				os.Exit(1)
 			}
-			v, _ := strconv.ParseFloat(values[0], 32)
-			state.RapidTrigger.DefaultUpstroke = float32(v)
-			upstrokes := make([]byte, driver.LAYOUT_SIZE)
-			def := driver.ActuationFloatToByte(float32(v))
-			for i := range upstrokes {
-				upstrokes[i] = def
-			}
-			for key, val := range state.RapidTriggers {
-				i := driver.GetIndexByKey(key, model)
-				upstrokes[i] = driver.ActuationFloatToByte(val[1])
-			}
+			state.RapidTrigger.DefaultUpstroke = parseDistance(values[0])
+			_, _, upstrokes := prepareKeySettings(state, precision)
 			a.controller.LoadUpstrokes(upstrokes)
 			a.flushSettings()
-			color.HiGreen("Rapid trigger default upstroke = %.1fmm", v)
+			effective := precision.EncodeRT(state.RapidTrigger.DefaultUpstroke)
+			color.HiGreen("Rapid trigger default upstroke = %.2fmm", float64(effective)/float64(precision.Scale()))
 		} else {
 			if len(values) < 2 {
 				color.HiRed("Usage: drunkdeer set rapidTrigger <key> <downstroke> <upstroke>")
 				os.Exit(1)
 			}
-			down, err1 := strconv.ParseFloat(values[0], 32)
-			up, err2 := strconv.ParseFloat(values[1], 32)
-			if err1 != nil || err2 != nil {
-				color.HiRed("Invalid rapid trigger values: %s %s", values[0], values[1])
-				os.Exit(1)
-			}
-			for _, name := range splitKeys(key) {
-				state.RapidTriggers[strings.TrimSpace(name)] = [2]float32{float32(down), float32(up)}
-			}
-			ds := driver.ActuationFloatToByte(float32(down))
-			us := driver.ActuationFloatToByte(float32(up))
-			rows := [3][2][]byte{{}, {}, {}}
-			for _, name := range splitKeys(key) {
+			rt := [2]float32{parseDistance(values[0]), parseDistance(values[1])}
+			names := splitKeys(key)
+			var rows [3]bool
+			indices := make([]int, len(names))
+			for i, name := range names {
 				name = strings.TrimSpace(name)
 				idx, ok := driver.ResolveKeyToIndex(name, model)
 				if !ok {
 					color.HiRed("Unknown key: %s", name)
 					os.Exit(1)
 				}
-				row := idx / 59
-				col := idx % 59
-				if rows[row][0] == nil {
-					rows[row][0] = make([]byte, 59)
-					rows[row][1] = make([]byte, 59)
-				}
-				rows[row][0][col] = ds
-				rows[row][1][col] = us
+				state.RapidTriggers[name] = rt
+				indices[i] = idx
+				rows[idx/driver.KEYS_PER_ROW] = true
 			}
+			_, downstrokes, upstrokes := prepareKeySettings(state, precision)
 			for r := uint8(0); r < 3; r++ {
-				if rows[r][0] != nil {
-					a.controller.SendDownstrokes(r, rows[r][0])
-					a.controller.SendUpstrokes(r, rows[r][1])
+				if rows[r] {
+					start := int(r) * driver.KEYS_PER_ROW
+					end := min(start+driver.KEYS_PER_ROW, driver.LAYOUT_SIZE)
+					a.controller.SendDownstrokes(r, downstrokes[start:end])
+					a.controller.SendUpstrokes(r, upstrokes[start:end])
 				}
 			}
 			a.flushSettings()
-			color.HiGreen("Rapid Trigger %s = %.1fmm / %.1fmm", key, down, up)
+			scale := float64(precision.Scale())
+			for i, idx := range indices {
+				color.HiGreen("Rapid Trigger %s = %.2fmm / %.2fmm", names[i], float64(downstrokes[idx])/scale, float64(upstrokes[idx])/scale)
+			}
 		}
 
 	case "remap":

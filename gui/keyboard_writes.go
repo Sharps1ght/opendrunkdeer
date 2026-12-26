@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -12,10 +13,11 @@ import (
 
 // Keep preview scheduling responsive while a keyboard subprocess is running.
 type keyboardWrites struct {
-	run     func([]byte, ...string) error
-	device  sync.Mutex
-	mu      sync.Mutex
-	pending *time.Timer
+	run         func([]byte, ...string) error
+	device      sync.Mutex
+	mu          sync.Mutex
+	pending     *time.Timer
+	previewDone chan struct{}
 }
 
 func newKeyboardWrites(debug bool) *keyboardWrites {
@@ -54,6 +56,8 @@ func (w *keyboardWrites) preview(profile *Profile) {
 	defer w.mu.Unlock()
 	if w.pending != nil {
 		w.pending.Stop()
+	} else {
+		w.previewDone = make(chan struct{})
 	}
 	var timer *time.Timer
 	timer = time.AfterFunc(time.Second, func() {
@@ -67,6 +71,7 @@ func (w *keyboardWrites) preview(profile *Profile) {
 			return
 		}
 		w.pending = nil
+		defer close(w.previewDone)
 		w.mu.Unlock()
 		if err := w.run(data, "preview-light"); err != nil {
 			log.Printf("Error previewing lighting: %v", err)
@@ -81,7 +86,29 @@ func (w *keyboardWrites) cancelPending() {
 	if w.pending != nil {
 		w.pending.Stop()
 		w.pending = nil
+		close(w.previewDone)
 	}
+}
+
+// A test can hold the device indefinitely. Let any manual lighting preview
+// finish on its normal debounce schedule before taking exclusive access.
+func (w *keyboardWrites) withTester(ctx context.Context, run func() error) error {
+	w.mu.Lock()
+	done := w.previewDone
+	w.mu.Unlock()
+	if done != nil {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-done:
+		}
+	}
+	w.device.Lock()
+	defer w.device.Unlock()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return run()
 }
 
 func (w *keyboardWrites) apply(profile *Profile, dir string) error {

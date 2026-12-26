@@ -5,24 +5,22 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"image/color"
 	"log"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
-	canvas "fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
-	"fyne.io/fyne/v2/theme"
 	fynetool "fyne.io/fyne/v2/widget"
 	"github.com/2xxn/cli-drunkdeer/driver"
 	kbwidget "github.com/2xxn/cli-drunkdeer/gui/widget"
@@ -149,6 +147,64 @@ func defaultProfile(model string) *Profile {
 		RapidTriggers:   map[string][2]float32{},
 		Remap:           RemapProfile{},
 	}
+}
+
+func displayDigits(precision driver.Precision) int {
+	if precision.Scale() == 100 {
+		return 2
+	}
+	return 1
+}
+
+func (p *Profile) keyDetails(precision driver.Precision) []kbwidget.KeyDetails {
+	cfg := drunkdeer.Config{
+		Model:            p.Model,
+		DefaultActuation: p.DefaultActuation,
+		RapidTrigger:     drunkdeer.RapidTriggerSettings(p.RapidTrigger),
+		ActuationPoints:  p.ActuationPoints,
+		RapidTriggers:    p.RapidTriggers,
+	}
+	act, down, up := cfg.EffectiveKeySettings(precision)
+	digits, scale := displayDigits(precision), float64(precision.Scale())
+	mm := func(v byte) string {
+		return strconv.FormatFloat(float64(v)/scale, 'f', digits, 64)
+	}
+	details := make([]kbwidget.KeyDetails, len(act))
+	for i := range act {
+		details[i].Actuation = mm(act[i])
+		if p.RapidTrigger.Enabled {
+			details[i].Down = mm(down[i])
+			details[i].Up = mm(up[i])
+		}
+	}
+	return details
+}
+
+func (p *Profile) rtValues(name string) [2]float32 {
+	if values, ok := p.RapidTriggers[name]; ok && name != "" {
+		return values
+	}
+	return [2]float32{p.RapidTrigger.DefaultDownstroke, p.RapidTrigger.DefaultUpstroke}
+}
+
+func (p *Profile) rtSelection(keys []int, precision driver.Precision) ([2]float32, float64) {
+	name := ""
+	actuation := p.DefaultActuation
+	if len(keys) > 0 {
+		name = driver.GetKeyByIndex(keys[0], p.Model)
+		// A group edit must fit the remaining travel of every selected key.
+		actuation = 0
+		for _, idx := range keys {
+			key := driver.GetKeyByIndex(idx, p.Model)
+			value, ok := p.ActuationPoints[key]
+			if !ok {
+				value = p.DefaultActuation
+			}
+			actuation = max(actuation, value)
+		}
+	}
+	limit := precision.DownLimit(precision.EncodeActuation(actuation))
+	return p.rtValues(name), float64(limit) / float64(precision.Scale())
 }
 
 func resolveColorMap(colors map[string]string, model string) map[int]string {
@@ -297,6 +353,7 @@ type floatSliderOpts struct {
 	initial   float64
 	min, max  float64
 	step      float64
+	digits    int
 	onChanged func(v float64)
 }
 
@@ -306,11 +363,11 @@ func newFloatSlider(opts floatSliderOpts) (sl *fynetool.Slider, entry *fynetool.
 
 	sl = fynetool.NewSlider(opts.min, opts.max)
 	sl.Step = opts.step
-	sl.Value = opts.initial
+	sl.Value = max(opts.min, min(opts.max, opts.initial))
 	sl.Orientation = fynetool.Vertical
 
 	entry = fynetool.NewEntry()
-	entry.SetText(fmt.Sprintf("%.1fmm", opts.initial))
+	entry.SetText(fmt.Sprintf("%.*fmm", opts.digits, sl.Value))
 
 	var updating bool
 	sl.OnChanged = func(v float64) {
@@ -318,7 +375,7 @@ func newFloatSlider(opts floatSliderOpts) (sl *fynetool.Slider, entry *fynetool.
 			return
 		}
 		updating = true
-		entry.SetText(fmt.Sprintf("%.1fmm", v))
+		entry.SetText(fmt.Sprintf("%.*fmm", opts.digits, v))
 		if opts.onChanged != nil {
 			opts.onChanged(v)
 		}
@@ -332,7 +389,10 @@ func newFloatSlider(opts floatSliderOpts) (sl *fynetool.Slider, entry *fynetool.
 		s = strings.TrimSuffix(s, "mm")
 		s = strings.TrimSpace(s)
 		v, err := strconv.ParseFloat(s, 64)
-		if err != nil || v < opts.min || v > opts.max {
+		if err != nil || math.IsNaN(v) || v < sl.Min || v > sl.Max {
+			return
+		}
+		if math.Abs(v/sl.Step-math.Round(v/sl.Step)) > 1e-6 {
 			return
 		}
 		updating = true
@@ -341,6 +401,11 @@ func newFloatSlider(opts floatSliderOpts) (sl *fynetool.Slider, entry *fynetool.
 		if opts.onChanged != nil {
 			opts.onChanged(v)
 		}
+		updating = false
+	}
+	entry.OnSubmitted = func(string) {
+		updating = true
+		entry.SetText(fmt.Sprintf("%.*fmm", opts.digits, sl.Value))
 		updating = false
 	}
 
@@ -429,26 +494,26 @@ func Run() {
 		log.Print("GUI debug logging enabled")
 	}
 	checkDisplay()
-	detectedModel, err := drunkdeer.ConnectedKeyboardModel(debug)
+	identity, err := drunkdeer.ConnectedKeyboard(debug)
 	if err != nil {
 		log.Printf("Error detecting keyboard model: %v", err)
 	}
 
 	a := app.NewWithID("drunkdeer-config")
-
-	if data := kbwidget.MonospaceFontData(); len(data) > 0 {
-		monoFont = fyne.NewStaticResource("Monospace.ttf", data)
-		a.Settings().SetTheme(&monoTheme{})
-	}
+	applyAppTheme(a, preferredTheme(a))
 
 	w := a.NewWindow("DrunkDeer Config")
 	writes := newKeyboardWrites(debug)
 	defer writes.cancelPending()
-	setupWindow(w, dir, detectedModel, *modelFlag, debug, writes)
+	setupWindow(w, dir, identity, *modelFlag, debug, writes)
 	w.ShowAndRun()
 }
 
-func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug bool, writes *keyboardWrites) {
+func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity, modelOverride string, debug bool, writes *keyboardWrites) {
+	var detectedModel string
+	if identity != nil {
+		detectedModel = identity.KeyboardModel
+	}
 	profileNames := scanProfiles(dir)
 	if len(profileNames) == 0 {
 		profileNames = []string{"default"}
@@ -473,6 +538,11 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 	}
 	log.Printf("Using keyboard model: %s", model)
 	canWriteKeyboard := detectedModel == model
+	var precision driver.Precision
+	if canWriteKeyboard {
+		precision = identity.Precision
+	}
+	digits := displayDigits(precision)
 	syncingProfile := true
 	if err != nil {
 		log.Printf("No existing profile, using defaults: %v", err)
@@ -505,66 +575,64 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 	}
 	kb := kbwidget.NewKeyboardWidget(model)
 	applyKeyboardColors(kb, profile, model)
+	refreshDetails := func() {
+		kb.SetKeyDetails(profile.keyDetails(precision))
+	}
+	refreshDetails()
 
+	var refreshRT func()
+	var refreshingRT, remapActive bool
 	actuationSlider, actuationValue, actuationBox := newFloatSlider(floatSliderOpts{
-		label:     "Key\nDown",
-		initial:   float64(profile.DefaultActuation),
-		min:       0.2,
-		max:       3.8,
-		step:      0.1,
-		onChanged: func(v float64) { profile.DefaultActuation = float32(v) },
+		label:   "Key\nDown",
+		initial: float64(precision.EncodeActuation(profile.DefaultActuation)) / float64(precision.Scale()),
+		min:     driver.MinActuation,
+		max:     precision.MaxActuation(),
+		step:    precision.Step(),
+		digits:  digits,
+		onChanged: func(v float64) {
+			if syncingProfile {
+				return
+			}
+			profile.DefaultActuation = float32(v)
+			refreshRT()
+			refreshDetails()
+		},
 	})
 
+	changeRT := func(axis int) func(float64) {
+		return func(v float64) {
+			if syncingProfile || refreshingRT {
+				return
+			}
+			defer refreshDetails()
+			sel := kb.SelectedKeys()
+			if len(sel) == 0 {
+				if axis == 0 {
+					profile.RapidTrigger.DefaultDownstroke = float32(v)
+				} else {
+					profile.RapidTrigger.DefaultUpstroke = float32(v)
+				}
+				return
+			}
+			if profile.RapidTriggers == nil {
+				profile.RapidTriggers = make(map[string][2]float32)
+			}
+			for _, idx := range sel {
+				if name := driver.GetKeyByIndex(idx, model); name != "" {
+					vals := profile.rtValues(name)
+					vals[axis] = float32(v)
+					profile.RapidTriggers[name] = vals
+				}
+			}
+		}
+	}
 	rtDownSlider, rtDownValue, rtDownBox := newFloatSlider(floatSliderOpts{
-		label:   "RT\nDown",
-		initial: float64(profile.RapidTrigger.DefaultDownstroke),
-		min:     0.2,
-		max:     3.8,
-		step:    0.1,
-		onChanged: func(v float64) {
-			sel := kb.SelectedKeys()
-			if len(sel) > 0 {
-				if profile.RapidTriggers == nil {
-					profile.RapidTriggers = make(map[string][2]float32)
-				}
-				for _, idx := range sel {
-					name := driver.GetKeyByIndex(idx, model)
-					if name != "" {
-						vals := profile.RapidTriggers[name]
-						vals[0] = float32(v)
-						profile.RapidTriggers[name] = vals
-					}
-				}
-			} else {
-				profile.RapidTrigger.DefaultDownstroke = float32(v)
-			}
-		},
+		label: "RT\nDown", max: precision.MaxRT(), step: precision.Step(), digits: digits,
+		onChanged: changeRT(0),
 	})
-
 	rtUpSlider, rtUpValue, rtUpBox := newFloatSlider(floatSliderOpts{
-		label:   "RT\nUp",
-		initial: float64(profile.RapidTrigger.DefaultUpstroke),
-		min:     0.2,
-		max:     3.8,
-		step:    0.1,
-		onChanged: func(v float64) {
-			sel := kb.SelectedKeys()
-			if len(sel) > 0 {
-				if profile.RapidTriggers == nil {
-					profile.RapidTriggers = make(map[string][2]float32)
-				}
-				for _, idx := range sel {
-					name := driver.GetKeyByIndex(idx, model)
-					if name != "" {
-						vals := profile.RapidTriggers[name]
-						vals[1] = float32(v)
-						profile.RapidTriggers[name] = vals
-					}
-				}
-			} else {
-				profile.RapidTrigger.DefaultUpstroke = float32(v)
-			}
-		},
+		label: "RT\nUp", max: precision.MaxRT(), step: precision.Step(), digits: digits,
+		onChanged: changeRT(1),
 	})
 
 	brSlider, brValue, brBox := newIntSlider(intSliderOpts{
@@ -595,15 +663,32 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 		},
 	})
 
-	setRTEnabled := func(en bool) {
-		if en {
+	refreshRT = func() {
+		refreshingRT = true
+		defer func() { refreshingRT = false }()
+		keys := kb.SelectedKeys()
+		slices.Sort(keys)
+		values, limit := profile.rtSelection(keys, precision)
+		// Avoid a zero-width range in Fyne when no down travel remains.
+		rtDownSlider.Max = max(limit, precision.Step())
+		rtDownSlider.Value = min(limit, float64(precision.EncodeRT(values[0]))/float64(precision.Scale()))
+		rtUpSlider.Value = float64(precision.EncodeRT(values[1])) / float64(precision.Scale())
+		rtDownSlider.Refresh()
+		rtUpSlider.Refresh()
+		rtDownValue.SetText(fmt.Sprintf("%.*fmm", digits, rtDownSlider.Value))
+		rtUpValue.SetText(fmt.Sprintf("%.*fmm", digits, rtUpSlider.Value))
+		en := profile.RapidTrigger.Enabled && !remapActive && !mismatch
+		if en && limit > 0 {
 			rtDownSlider.Enable()
 			rtDownValue.Enable()
-			rtUpSlider.Enable()
-			rtUpValue.Enable()
 		} else {
 			rtDownSlider.Disable()
 			rtDownValue.Disable()
+		}
+		if en {
+			rtUpSlider.Enable()
+			rtUpValue.Enable()
+		} else {
 			rtUpSlider.Disable()
 			rtUpValue.Disable()
 		}
@@ -735,7 +820,6 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 	var updateColorBtnState func()
 	var updateColorSelectState func()
 	turboHexEntry := fynetool.NewEntry()
-	var remapActive bool
 
 	sequenceSelect := fynetool.NewSelect(sequenceLabels, func(label string) {
 		if syncingProfile || profile.Turbo || mismatch || label == sequenceLabels[profile.lightingSequence()] {
@@ -859,18 +943,7 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 
 	kb.SetOnSelectionChanged(func() {
 		updateColorBtnState()
-		sel := kb.SelectedKeys()
-		if len(sel) > 0 {
-			name := driver.GetKeyByIndex(sel[0], model)
-			if name != "" {
-				if vals, ok := profile.RapidTriggers[name]; ok {
-					rtDownSlider.Value = float64(vals[0])
-					rtDownSlider.Refresh()
-					rtUpSlider.Value = float64(vals[1])
-					rtUpSlider.Refresh()
-				}
-			}
-		}
+		refreshRT()
 	})
 
 	apply := fynetool.NewButton("Apply", func() {
@@ -885,19 +958,28 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 		}
 	})
 
-	modelMismatchLabel := canvas.NewText("Keyboard model mismatch", color.RGBA{0xff, 0xff, 0x00, 0xff})
-	modelMismatchLabel.Hidden = true
-	connectionLabel := canvas.NewText("No keyboard detected", color.RGBA{0xff, 0x65, 0x00, 0xff})
-	connectionLabel.Hidden = canWriteKeyboard
-	if detectedModel != "" && !canWriteKeyboard {
-		connectionLabel.Text = fmt.Sprintf("Connected: %s (editing %s)", detectedModel, model)
+	modelMismatchLabel := fynetool.NewLabel("Keyboard model mismatch")
+	modelMismatchLabel.Importance = fynetool.WarningImportance
+	modelMismatchLabel.Hide()
+	connectionLabel := fynetool.NewLabel("No keyboard detected")
+	connectionLabel.Importance = fynetool.DangerImportance
+	if canWriteKeyboard {
+		connectionLabel.Hide()
 	}
+	if detectedModel != "" && !canWriteKeyboard {
+		connectionLabel.SetText(fmt.Sprintf("Connected: %s (editing %s)", detectedModel, model))
+	}
+	themeDropdown := newThemeDropdown(w)
 	closeBtn := fynetool.NewButton("Close", func() {
 		w.Close()
+	})
+	testBtn := fynetool.NewButton("Test keys", func() {
+		showKeyTester(w, profile, precision, canWriteKeyboard, writes)
 	})
 	bottomBar := container.NewBorder(nil, nil,
 		container.NewHBox(sequenceSelect, colorIndexSelect, colorBtn),
 		container.NewHBox(apply, saveBtn, closeBtn),
+		container.NewCenter(testBtn),
 	)
 
 	profileOptions := append(profileNames, "New...")
@@ -913,15 +995,9 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 		updateColorBtnState()
 		updateColorSelectState()
 		applyKeyboardColors(kb, profile, model)
-		actuationSlider.Value = float64(profile.DefaultActuation)
+		actuationSlider.Value = float64(precision.EncodeActuation(profile.DefaultActuation)) / float64(precision.Scale())
 		actuationSlider.Refresh()
-		actuationValue.SetText(fmt.Sprintf("%.1fmm", profile.DefaultActuation))
-		rtDownSlider.Value = float64(profile.RapidTrigger.DefaultDownstroke)
-		rtDownSlider.Refresh()
-		rtDownValue.SetText(fmt.Sprintf("%.1fmm", profile.RapidTrigger.DefaultDownstroke))
-		rtUpSlider.Value = float64(profile.RapidTrigger.DefaultUpstroke)
-		rtUpSlider.Refresh()
-		rtUpValue.SetText(fmt.Sprintf("%.1fmm", profile.RapidTrigger.DefaultUpstroke))
+		actuationValue.SetText(fmt.Sprintf("%.*fmm", digits, actuationSlider.Value))
 		brSlider.Value = float64(profile.Light.Brightness + 1)
 		brSlider.Refresh()
 		brValue.SetText(strconv.Itoa(profile.Light.Brightness + 1))
@@ -931,7 +1007,8 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 		if rtCheck != nil {
 			rtCheck.SetChecked(profile.RapidTrigger.Enabled)
 		}
-		setRTEnabled(profile.RapidTrigger.Enabled)
+		refreshRT()
+		refreshDetails()
 		if turboCheck != nil {
 			turboCheck.SetChecked(profile.Turbo)
 		}
@@ -1026,10 +1103,11 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 
 	rtCheck = fynetool.NewCheck("Rapid Trigger", func(checked bool) {
 		profile.RapidTrigger.Enabled = checked
-		setRTEnabled(checked)
+		refreshRT()
+		refreshDetails()
 	})
 	rtCheck.SetChecked(profile.RapidTrigger.Enabled)
-	setRTEnabled(profile.RapidTrigger.Enabled)
+	refreshRT()
 
 	if profile.Light.TurboColor != "" {
 		turboHexEntry.SetText(profile.Light.TurboColor)
@@ -1129,11 +1207,10 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 		remapActive = s != "Off"
 		if s == "Off" {
 			sequenceSelect.Enable()
-			setRTEnabled(profile.RapidTrigger.Enabled)
 		} else {
 			sequenceSelect.Disable()
-			setRTEnabled(false)
 		}
+		refreshRT()
 		updateColorBtnState()
 	})
 	remapRadio.Horizontal = true
@@ -1264,7 +1341,11 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 		}
 	}
 	setMismatchUI = func(mismatch bool) {
-		modelMismatchLabel.Hidden = !mismatch
+		if mismatch {
+			modelMismatchLabel.Show()
+		} else {
+			modelMismatchLabel.Hide()
+		}
 		disableWidgets(mismatch)
 		if mismatch || !canWriteKeyboard {
 			apply.Disable()
@@ -1280,7 +1361,10 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 	selecting = true
 	profileSelect.SetSelected(currentProfile)
 	selecting = false
-	topBar := container.NewBorder(nil, nil, container.NewHBox(profileSelect, deleteBtn, rtCheck, turboCheck, turboHexWrapped, remapRadio, remapBtn), container.NewVBox(modelMismatchLabel, connectionLabel))
+	topBar := container.NewBorder(nil, nil,
+		container.NewHBox(profileSelect, deleteBtn, rtCheck, turboCheck, turboHexWrapped, remapRadio, remapBtn),
+		container.NewHBox(container.NewVBox(modelMismatchLabel, connectionLabel), themeDropdown),
+	)
 
 	kbCentered := container.NewCenter(
 		container.NewVBox(
@@ -1306,10 +1390,6 @@ func setupWindow(w fyne.Window, dir, detectedModel, modelOverride string, debug 
 	w.CenterOnScreen()
 }
 
-var monoFont fyne.Resource
-
-type monoTheme struct{}
-
 type dismissPopUp struct {
 	fynetool.PopUp
 	onDismiss func()
@@ -1330,17 +1410,4 @@ func (p *dismissPopUp) Tapped(e *fyne.PointEvent) {
 
 func (p *dismissPopUp) TappedSecondary(e *fyne.PointEvent) {
 	p.Tapped(e)
-}
-
-func (m *monoTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
-	return theme.DefaultTheme().Color(n, v)
-}
-func (m *monoTheme) Font(style fyne.TextStyle) fyne.Resource {
-	return monoFont
-}
-func (m *monoTheme) Icon(n fyne.ThemeIconName) fyne.Resource {
-	return theme.DefaultTheme().Icon(n)
-}
-func (m *monoTheme) Size(n fyne.ThemeSizeName) float32 {
-	return theme.DefaultTheme().Size(n) * 1.2
 }

@@ -29,5 +29,6 @@ go.work.sum
 .env
 
 # artifacts
-drunkdeer
+/drunkdeer
+/drunkdeer-test
 drunkdeer.exe

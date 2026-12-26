@@ -108,16 +108,3 @@ func GetLayoutKeys(model string) []string {
 func GetRowByIndex(index int) int {
 	return index / KEYS_PER_ROW
 }
-
-func ActuationFloatToByte(actuation float32) byte {
-	var normalized int = int(actuation * 10)
-	if normalized < 0 {
-		normalized = 1
-	} // maniacs
-
-	if normalized > 255 {
-		normalized = 255
-	} // WHY WOULD ANYONE EVEN TRY TO SET THIS
-
-	return byte(normalized)
-}
