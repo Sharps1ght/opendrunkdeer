@@ -2,7 +2,6 @@ package gui
 
 import (
 	"bytes"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -88,6 +87,10 @@ type Profile struct {
 	ActuationPoints  map[string]float32  `json:"actuationPoints,omitempty"`
 	RapidTriggers    map[string][2]float32 `json:"rapidTriggers,omitempty"`
 	Remap            RemapProfile        `json:"remap,omitempty"`
+	PreserveRemap    bool                `json:"preserveRemap,omitempty"`
+	// Inherited values are displayed by the editor but do not belong to the file.
+	inheritedLight bool
+	inheritedTurbo bool
 }
 
 func loadProfile(path string) (*Profile, error) {
@@ -95,25 +98,80 @@ func loadProfile(path string) (*Profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	var p Profile
-	if err := json.Unmarshal(data, &p); err != nil {
+	cfg, err := drunkdeer.DecodeProfile(data)
+	if err != nil {
 		return nil, err
+	}
+	cfg.WarnUnknownKeys()
+	return profileFromConfig(cfg), nil
+}
+
+func profileFromConfig(cfg *drunkdeer.Config) *Profile {
+	p := Profile{
+		Model:            cfg.Model,
+		Turbo:            cfg.TurboEnabled(),
+		DefaultActuation: cfg.DefaultActuation,
+		RapidTrigger:     RapidTriggerProfile(cfg.RapidTrigger),
+		ActuationPoints:  cfg.ActuationPoints,
+		RapidTriggers:    cfg.RapidTriggers,
+		Remap:            RemapProfile(cfg.Remap),
+		PreserveRemap:    cfg.PreserveRemap,
+		inheritedLight:   cfg.Light == nil,
+		inheritedTurbo:   cfg.Turbo == nil,
+	}
+	if cfg.Light == nil {
+		return &p
+	}
+	p.Light = LightProfile{
+		Enabled:    cfg.Light.Enabled,
+		Direction:  cfg.Light.Direction,
+		Speed:      cfg.Light.Speed,
+		Brightness: cfg.Light.Brightness,
+		Sequence:   cfg.Light.Sequence,
+		ColorIndex: cfg.Light.ColorIndex,
+		Colors:     cfg.Light.Colors,
+	}
+	if c := cfg.Light.Color; c != nil {
+		p.Light.Color = c.Fill
+		if c.Index != 0 {
+			p.Light.ColorIndex = c.Index
+		}
+	}
+	if c := cfg.Light.TurboColor; c != nil {
+		p.Light.TurboColor = c.Fill
 	}
 	if !p.Light.Enabled {
 		p.Light.Sequence = driver.SEQUENCE_OFF
 	}
-	return &p, nil
+	return &p
+}
+
+func (p *Profile) inheritSettings(previous *Profile) {
+	if p.inheritedLight {
+		p.Light = previous.Light
+	}
+	if p.inheritedTurbo {
+		p.Turbo = previous.Turbo
+	}
+	if p.PreserveRemap {
+		p.Remap = previous.Remap
+	}
 }
 
 func saveProfile(path string, p *Profile) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
+	// The same serialization is used by Save and the temporary Apply file.
+	out := struct {
+		*Profile
+		Light *LightProfile `json:"light,omitempty"`
+		Turbo *bool         `json:"turbo,omitempty"`
+	}{Profile: p}
+	if !p.inheritedLight {
+		out.Light = &p.Light
 	}
-	data, err := json.MarshalIndent(p, "", "    ")
-	if err != nil {
-		return err
+	if !p.inheritedTurbo {
+		out.Turbo = &p.Turbo
 	}
-	return os.WriteFile(path, data, 0644)
+	return profiles.WriteJSON(path, out)
 }
 
 func scanProfiles(dir string) []string {
@@ -563,10 +621,28 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 	} else if profile.Model == "" {
 		profile.Model = model
 	}
+	if profile.inheritedLight || profile.inheritedTurbo || profile.PreserveRemap {
+		previous := defaultProfile(model)
+		if state, err := drunkdeer.ReadState(dir, model); err != nil {
+			log.Printf("Cannot inherit saved settings: %v", err)
+		} else if state != nil {
+			saved := profileFromConfig(state)
+			saved.inheritSettings(previous)
+			previous = saved
+		}
+		if canWriteKeyboard {
+			previous.Turbo = identity.Turbo
+		}
+		profile.inheritSettings(previous)
+	}
 
 	mismatch := initialMismatch
 	previewLighting := func() {
-		if canWriteKeyboard && !syncingProfile && !mismatch {
+		if syncingProfile || mismatch {
+			return
+		}
+		profile.inheritedLight = false
+		if canWriteKeyboard {
 			if debug {
 				log.Printf("Lighting preview scheduled: Turbo=%t effect=%d brightness=%d", profile.Turbo, profile.lightingSequence(), profile.Light.Brightness)
 			}
@@ -703,6 +779,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 	var currentPicker *kbwidget.ColorPicker
 	var savedSelAtOpen []int
 	var savedColorsAtOpen map[string]string
+	var inheritedLightAtOpen bool
 	var pickerPopUp *dismissPopUp
 	var remapPopUp *dismissPopUp
 
@@ -719,6 +796,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		applyKeyboardColors(kb, profile, model)
 		if pickerChanged {
 			previewLighting()
+			profile.inheritedLight = inheritedLightAtOpen
 		}
 		kb.SelectKeys(savedSelAtOpen)
 		colorBtn.Enable()
@@ -744,6 +822,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		}
 
 		savedColorsAtOpen = make(map[string]string)
+		inheritedLightAtOpen = profile.inheritedLight
 		for k, v := range profile.Light.Colors {
 			savedColorsAtOpen[k] = v
 		}
@@ -955,6 +1034,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 	saveBtn := fynetool.NewButton("Save", func() {
 		if err := saveProfile(filepath.Join(dir, currentProfile+".json"), profile); err != nil {
 			log.Printf("Error saving profile: %v", err)
+			dialog.ShowError(err, w)
 		}
 	})
 
@@ -1027,7 +1107,6 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		}
 		selecting = true
 		defer func() { selecting = false }()
-		writes.cancelPending()
 		log.Printf("Selected profile %q", name)
 
 		if name == "New..." {
@@ -1050,6 +1129,8 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 						return
 					}
 					p := defaultProfile(model)
+					p.inheritedLight = true
+					p.inheritedTurbo = true
 					if err := saveProfile(path, p); err != nil {
 						log.Printf("Error creating profile: %v", err)
 						profileSelect.SetSelected(currentProfile)
@@ -1063,24 +1144,32 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 			)
 			return
 		}
-		currentProfile = name
 		path := filepath.Join(dir, name+".json")
 		p, err := loadProfile(path)
 		if err != nil {
 			log.Printf("Error loading profile: %v", err)
+			profileSelect.SetSelected(currentProfile)
+			dialog.ShowError(err, w)
 			return
 		}
+		currentProfile = name
 		mismatch = p.Model != "" && p.Model != model
+		if mismatch || !p.inheritedLight {
+			writes.cancelPending()
+		}
 		if mismatch {
 			setMismatchUI(true)
 			p = defaultProfile(model)
 		} else {
 			p.Model = model
+			p.inheritSettings(profile)
 			setMismatchUI(false)
 		}
 		*profile = *p
 		syncProfileUI()
-		previewLighting()
+		if !profile.inheritedLight {
+			previewLighting()
+		}
 	})
 	deleteBtn := fynetool.NewButton("Delete", func() {
 		if len(profileSelect.Options) <= 2 {
@@ -1147,6 +1236,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 				}
 			}
 		}
+		profile.inheritedTurbo = false
 		updateColorSelectState()
 		applyKeyboardColors(kb, profile, model)
 		updateColorBtnState()
@@ -1226,6 +1316,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		kb.ClearSelection()
 
 		finishRemap := func() {
+			profile.PreserveRemap = false
 			mode := remapRadio.Selected
 			keys, names := buildRemapKeys(mode)
 			kb.SetRemapMode(mode, keys, names)

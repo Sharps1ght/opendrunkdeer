@@ -31,7 +31,7 @@ func (c *ColorSetting) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "#") {
+	if s == "" || strings.HasPrefix(s, "#") {
 		c.Fill = s
 	} else {
 		n, err := strconv.Atoi(s)
@@ -94,12 +94,17 @@ type RemapSettings struct {
 type Config struct {
 	Model            string                `json:"model"`
 	RapidTrigger     RapidTriggerSettings  `json:"rapidTrigger"`
-	Turbo            bool                  `json:"turbo"`
+	Turbo            *bool                 `json:"turbo,omitempty"`
 	DefaultActuation float32               `json:"defaultActuation"`
 	ActuationPoints  map[string]float32    `json:"actuationPoints"`
 	RapidTriggers    map[string][2]float32 `json:"rapidTriggers"`
-	Light            LightSettings         `json:"light"`
+	Light            *LightSettings        `json:"light,omitempty"`
 	Remap            RemapSettings         `json:"remap,omitempty"`
+	PreserveRemap    bool                  `json:"preserveRemap,omitempty"`
+}
+
+func (c *Config) TurboEnabled() bool {
+	return c.Turbo != nil && *c.Turbo
 }
 
 type Args struct {

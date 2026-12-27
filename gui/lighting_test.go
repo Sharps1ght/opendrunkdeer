@@ -3,6 +3,8 @@ package gui
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -11,6 +13,96 @@ import (
 	"github.com/2xxn/cli-drunkdeer/driver"
 	kbwidget "github.com/2xxn/cli-drunkdeer/gui/widget"
 )
+
+func TestProfileWithoutLighting(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	window := a.NewWindow("lighting")
+	defer window.Close()
+	dir := t.TempDir()
+	p := defaultProfile("G60")
+	p.Light.Colors["W"] = "#FF6464"
+	if err := saveProfile(filepath.Join(dir, "a.json"), p); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "b.json")
+	const official = `{"storagename":"ddeerG60Profile1","keys_array":[{"keyname":"W","action_point":1.5}]}`
+	if err := os.WriteFile(path, []byte(official), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkOmitted := func(file string) {
+		t.Helper()
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if fields["light"] != nil || fields["preserveLighting"] != nil || fields["turbo"] != nil || string(fields["defaultActuation"]) != "1.5" {
+			t.Fatalf("unexpected converted profile: %s", data)
+		}
+	}
+	applied := false
+	writes := &keyboardWrites{run: func(_ []byte, args ...string) error {
+		if len(args) != 2 || args[0] != "load" {
+			t.Errorf("unexpected lighting command %v", args)
+			return nil
+		}
+		checkOmitted(args[1])
+		applied = true
+		return nil
+	}}
+	defer writes.cancelPending()
+	setupWindow(window, dir, &driver.DDKeyboardIdentity{KeyboardModel: "G60"}, "", false, writes)
+	var profiles, effects *widget.Select
+	var save, apply *widget.Button
+	var visit func(fyne.CanvasObject)
+	visit = func(o fyne.CanvasObject) {
+		switch v := o.(type) {
+		case *fyne.Container:
+			for _, child := range v.Objects {
+				visit(child)
+			}
+		case *widget.Select:
+			switch v.Selected {
+			case "a":
+				profiles = v
+			case "Custom Light":
+				effects = v
+			}
+		case *widget.Button:
+			switch v.Text {
+			case "Save":
+				save = v
+			case "Apply":
+				apply = v
+			}
+		}
+	}
+	visit(window.Content())
+	if profiles == nil || effects == nil || save == nil || apply == nil {
+		t.Fatal("missing profile controls")
+	}
+	profiles.SetSelected("b")
+	if effects.Selected != "Custom Light" || writes.pending != nil {
+		t.Fatal("switch changed the inherited effect or queued a lighting write")
+	}
+	apply.OnTapped()
+	if data, err := os.ReadFile(path); err != nil || !applied || string(data) != official {
+		t.Fatal("Apply should use a temporary file without replacing the export")
+	}
+	save.OnTapped()
+	checkOmitted(path)
+	effects.SetSelectedIndex(0)
+	writes.cancelPending()
+	save.OnTapped()
+	saved, err := loadProfile(path)
+	if err != nil || saved.inheritedLight || saved.Light.Enabled || saved.Light.Colors["W"] != "#FF6464" {
+		t.Fatalf("explicit Off should retain the previous custom colors: %+v, %v", saved, err)
+	}
+}
 
 func TestA75TurboStartupAndToggle(t *testing.T) {
 	a := test.NewApp()

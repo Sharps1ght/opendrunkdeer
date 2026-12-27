@@ -67,11 +67,26 @@ Hover over **Theme** in the upper-right corner to choose **System** (default), *
 
 Each key shows its actuation point in millimeters below the key name. With Rapid Trigger enabled, **RT Down** appears at the bottom left and **RT Up** at the bottom right. These are the current profile’s effective values, including overrides and firmware travel limits. They update as you edit, before you click **Apply**.
 
-Opening the GUI displays the saved lighting without sending it to the keyboard. The keyboard previews lighting one second after the last manual profile switch or lighting edit. In **Custom Light**, select keys and use **Color...** to preview a color. **Cancel** restores their previous colors.
+Opening the GUI displays the saved lighting without sending it to the keyboard. The keyboard previews lighting one second after selecting a profile with lighting or making a lighting edit. In **Custom Light**, select keys and use **Color...** to preview a color. **Cancel** restores their previous colors.
+
+The `light` section is optional. When it is absent, switching profiles keeps the lighting shown in the editor, and **Apply** or `load` sends no lighting commands. **Save** omits inherited lighting until you edit it. Explicit **Off** and effects such as **Rainbow** are saved settings even without a color value. The `turbo` setting is independent.
 
 Clicking **Turbo** immediately switches the keyboard's Turbo mode while preserving its current Rapid Trigger setting. After the keyboard confirms the switch, the GUI sends **Custom Light** with one hex color for the whole keyboard, or restores the previous effect when Turbo is turned off. Opening or selecting a profile does not switch Turbo. Use **Apply** to activate the selected profile's Turbo setting.
 
 Use **Apply** to send the full profile, including Turbo mode, actuation, Rapid Trigger and remaps. Use **Save** to keep edits in the profile JSON.
+
+### Official web driver profiles
+
+> [!NOTE]
+> The official web driver's performance profile exports do not include lighting effects or colors. OpenDrunkDeer keeps your current lighting when you select one of these profiles. To match the web driver, set the effect and colors in OpenDrunkDeer, then click **Save**.
+
+Place an official `.json` export in the profile directory and select it in the GUI, or use `drunkdeer load` with its name or absolute path. Both detect the `keys_array` format and convert it in memory. Selecting or applying the profile leaves the original file intact. **Save** replaces it with an OpenDrunkDeer profile, so keep a copy if you need the original for the web driver. `drunkdeer import path/to/export.json` writes a converted profile directly to the profile directory.
+
+The converter ignores unnamed slots when calculating defaults and preserves explicit zero values for Rapid Trigger. The GUI also carries over Turbo and remaps when the export omits them. The `preserveRemap` flag tells **Apply** and `load` to leave hardware mappings alone until you edit a mapping.
+
+### CLI state
+
+After **Apply** or `drunkdeer load` completes successfully, `.state.json` records the profile used for subsequent `set` commands. This matters because per-key adjustments send a whole firmware row. If the file is corrupt or belongs to a different keyboard model, `set` stops before sending changes. Load a matching profile to rebuild the state. If saving state fails after the keyboard has already changed, resolve the file error and reload the profile before using `set`.
 
 ### Testing keys
 

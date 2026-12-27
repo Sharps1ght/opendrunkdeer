@@ -1,9 +1,8 @@
 package drunkdeer
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,9 +51,9 @@ func (a *App) handleArgs() {
 	case a.args.Profiles:
 		a.displayProfiles()
 	case a.args.Import != "":
-		a.importConfig(a.args.Import)
+		a.storeProfile(a.args.Import, true)
 	case a.args.Save != "":
-		a.saveConfig(a.args.Save)
+		a.storeProfile(a.args.Save, false)
 	}
 
 	a.keyboardIndex = a.args.Index
@@ -68,105 +67,33 @@ func (a *App) showVersion() {
 	os.Exit(0)
 }
 
-func (a *App) saveConfig(profilePath string) {
-	if isURL(profilePath) {
-		a.saveConfigFromURL(profilePath)
-		return
+func (a *App) storeProfile(source string, importing bool) {
+	name := filepath.Base(source)
+	if isURL(source) {
+		u, err := url.Parse(source)
+		handleError("Invalid profile URL", err)
+		name = filepath.Base(u.Path)
 	}
-
-	if !filepath.IsAbs(profilePath) {
-		color.HiRed("Error: %s is not an absolute path\n", profilePath)
-		os.Exit(1)
+	if name == "" || strings.HasPrefix(name, ".") || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+		handleError("Invalid profile name", fmt.Errorf("%q", name))
 	}
-
-	fileName := ensureJSONExtension(filepath.Base(profilePath))
+	fileName := ensureJSONExtension(name)
 	targetPath := filepath.Join(a.profilePath, fileName)
-
-	if _, err := os.Stat(targetPath); err == nil {
+	if _, err := os.Stat(targetPath); err == nil && !importing {
 		color.HiRed("Error: %s already exists\n", targetPath)
 		os.Exit(1)
 	}
 
-	if err := copyFile(profilePath, targetPath); err != nil {
-		color.HiRed("Error saving profile: %v\n", err)
-		os.Exit(1)
-	}
-
-	color.HiGreen("Profile saved to %s\n", targetPath)
-	os.Exit(0)
-}
-
-func (a *App) saveConfigFromURL(url string) {
-	data, err := download(url)
-	if err != nil {
-		color.HiRed("Error downloading profile: %v\n", err)
-		os.Exit(1)
-	}
-
-	fileName := ensureJSONExtension(
-		strings.TrimSuffix(
-			filepath.Base(url),
-			filepath.Ext(url),
-		),
-	)
-	targetPath := filepath.Join(a.profilePath, fileName)
-
-	file, err := os.Create(targetPath)
-	if err != nil {
-		color.HiRed("Error creating profile file: %v\n", err)
-		os.Exit(1)
-	}
-	defer file.Close()
-
-	if _, err := io.WriteString(file, string(data)); err != nil {
-		color.HiRed("Error writing profile: %v\n", err)
-		os.Exit(1)
-	}
-
-	color.HiGreen("Profile saved to %s\n", targetPath)
-	os.Exit(0)
-}
-
-func (a *App) importConfig(source string) {
-	var data []byte
-	var err error
-
-	if isURL(source) {
-		data, err = download(source)
-	} else {
-		data, err = os.ReadFile(source)
-	}
-
-	if err != nil {
-		color.HiRed("Error loading profile: %v\n", err)
-		os.Exit(1)
-	}
-
-	config := parseDrunkDeerConfig(data).convertToCLIConfig()
-	fileName := ensureJSONExtension(filepath.Base(source))
-	targetPath := filepath.Join(a.profilePath, fileName)
-
-	if err := a.writeConfigToFile(config, targetPath); err != nil {
-		color.HiRed("Error saving imported profile: %v\n", err)
-		os.Exit(1)
-	}
-
-	a.showImportSuccess(fileName, targetPath)
-}
-
-func (a *App) writeConfigToFile(config *Config, path string) error {
-	jsonData, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, jsonData, 0644)
-}
-
-func (a *App) showImportSuccess(fileName, path string) {
-	profileName := strings.TrimSuffix(fileName, ".json")
-	color.HiGreen("Profile imported to %s\n", path)
+	cfg := readConfig(source)
+	cfg.WarnUnknownKeys()
+	handleError("Error saving profile", profiles.WriteJSON(targetPath, cfg))
+	if importing {
+		color.HiGreen("Profile imported to %s\n", targetPath)
 		fmt.Fprint(color.Output, "Use: ")
-	color.HiBlue("drunkdeer load %s\n", profileName)
+		color.HiBlue("drunkdeer load %s\n", strings.TrimSuffix(fileName, ".json"))
+	} else {
+		color.HiGreen("Profile saved to %s\n", targetPath)
+	}
 	os.Exit(0)
 }
 

@@ -2,7 +2,6 @@ package drunkdeer
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,26 +26,6 @@ func DEBUG(format string, v ...any) {
 	}
 	debugPrefix := color.HiGreenString("[DEBUG %s] ", ts)
 	fmt.Fprintf(color.Output, debugPrefix+format, v...)
-}
-
-func copyFile(src, dst string) error {
-	source, err := os.Open(src)
-	if err != nil {
-		return fmt.Errorf("failed to open source file: %w", err)
-	}
-	defer source.Close()
-
-	destination, err := os.Create(dst)
-	if err != nil {
-		return fmt.Errorf("failed to create destination file: %w", err)
-	}
-	defer destination.Close()
-
-	if _, err := io.Copy(destination, source); err != nil {
-		return fmt.Errorf("failed to copy file contents: %w", err)
-	}
-
-	return destination.Sync()
 }
 
 // httpClient bounds profile downloads so a stalled server can't hang the CLI.
@@ -167,23 +146,24 @@ func TrackTravel(ctx context.Context, model string, update func(driver.TravelFra
 func (a *App) getConfig(loadPath string) *Config {
 	DEBUG("Loading profile from %s", loadPath)
 
-	var config Config
+	if !isURL(loadPath) {
+		loadPath = a.resolveProfilePath(loadPath)
+	}
+	return readConfig(loadPath)
+}
+
+func readConfig(source string) *Config {
 	var data []byte
 	var err error
-
-	if isURL(loadPath) {
-		data, err = download(loadPath)
-		handleError("Failed to download profile", err)
+	if isURL(source) {
+		data, err = download(source)
 	} else {
-		profilePath := a.resolveProfilePath(loadPath)
-		data, err = os.ReadFile(profilePath)
-		handleError("Failed to read profile file", err)
+		data, err = os.ReadFile(source)
 	}
-
-	err = json.Unmarshal(data, &config)
+	handleError("Failed to read profile", err)
+	config, err := DecodeProfile(data)
 	handleError("Failed to parse profile JSON", err)
-
-	return &config
+	return config
 }
 
 func (a *App) resolveProfilePath(loadPath string) string {

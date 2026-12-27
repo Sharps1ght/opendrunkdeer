@@ -134,9 +134,9 @@ func (a *App) run() {
 		}
 		if a.args.Command == "sync-turbo" {
 			// A manual toggle changes Turbo only, not pending profile RT edits.
-			a.controller.SendRapidTriggerTurbo(identity.RapidTrigger, config.Turbo)
+			a.controller.SendRapidTriggerTurbo(identity.RapidTrigger, config.TurboEnabled())
 			handleError("Turbo switch failed", a.controller.Flush())
-			if err := a.applyLighting(&config, config.Turbo); err != nil {
+			if err := a.applyLighting(&config, config.TurboEnabled()); err != nil {
 				color.HiRed("Turbo confirmed but lighting failed: %v", err)
 				os.Exit(ExitTurboLightingFailed)
 			}
@@ -156,6 +156,9 @@ func (a *App) handleReset() {
 	a.controller.WriteDefaults()
 	a.controller.SendLEDModeDisable()
 	a.flushSettings()
+	if err := os.Remove(filepath.Join(a.profilePath, ".state.json")); err != nil && !os.IsNotExist(err) {
+		handleError("Keyboard reset but stale .state.json could not be removed", err)
+	}
 	color.White("Reset complete")
 }
 
@@ -168,11 +171,26 @@ func (a *App) handleLoadProfile() {
 		os.Exit(1)
 	}
 
-	DEBUG("Model: %v | Turbo: %v | RT: %v | Default actuation: %v",
-		config.Model, config.Turbo, config.RapidTrigger.Enabled, config.DefaultActuation)
-
 	identity := a.controller.GetIdentity()
 	config.Model = identity.KeyboardModel
+	if config.Turbo == nil {
+		turbo := identity.Turbo
+		config.Turbo = &turbo
+	}
+	DEBUG("Model: %v | Turbo: %v | RT: %v | Default actuation: %v",
+		config.Model, config.TurboEnabled(), config.RapidTrigger.Enabled, config.DefaultActuation)
+	config.WarnUnknownKeys()
+	var previous *Config
+	if config.Light == nil || config.PreserveRemap {
+		var err error
+		previous, err = ReadState(a.profilePath, config.Model)
+		if err != nil {
+			color.HiYellow("Cannot inherit previous state: %v", err)
+		}
+		if config.PreserveRemap && previous != nil {
+			config.Remap = previous.Remap
+		}
+	}
 	actuations, downstrokes, upstrokes := prepareKeySettings(config, identity.Precision)
 
 	DEBUG("prepareKeySettings: %v", time.Since(t0))
@@ -181,13 +199,21 @@ func (a *App) handleLoadProfile() {
 	a.applySettings(config, actuations, downstrokes, upstrokes)
 	DEBUG("applySettings: %v", time.Since(t1))
 
-	// Flush waits for writes, but lighting replies can still be in flight.
-	const settle = 40 * time.Millisecond
-	DEBUG("Waiting %v for lighting to settle before remapping", settle)
-	time.Sleep(settle)
-	t2 := time.Now()
-	handleError("Profile not fully applied", a.applyRemap(config))
-	DEBUG("applyRemap: %v", time.Since(t2))
+	if !config.PreserveRemap {
+		// Flush waits for writes, but lighting replies can still be in flight.
+		const settle = 40 * time.Millisecond
+		DEBUG("Waiting %v for lighting to settle before remapping", settle)
+		time.Sleep(settle)
+		t2 := time.Now()
+		handleError("Profile not fully applied", a.applyRemap(config))
+		DEBUG("applyRemap: %v", time.Since(t2))
+	}
+	// Only the state snapshot inherits lighting. The profile itself must
+	// remain light-less through applySettings so no LED packets are sent.
+	if config.Light == nil && previous != nil {
+		config.Light = previous.Light
+	}
+	a.saveSetState(config)
 
 	color.White("Loaded %s%s%s",
 		color.GreenString(a.args.Load),
@@ -289,7 +315,7 @@ func profileLighting(config *Config) driver.DDLight {
 	}
 
 	seq := config.Light.Sequence
-	if config.Turbo {
+	if config.TurboEnabled() {
 		// The stored effect belongs to normal mode, including when it is Off.
 		seq = driver.SEQUENCE_CUSTOM
 	} else if !config.Light.Enabled {
@@ -314,13 +340,16 @@ func (a *App) applySettings(config *Config, actuations, downstrokes, upstrokes [
 	a.controller.LoadActuations(actuations)
 	a.controller.LoadDownstrokes(downstrokes)
 	a.controller.LoadUpstrokes(upstrokes)
-	a.controller.SendRapidTriggerTurbo(config.RapidTrigger.Enabled, config.Turbo)
+	a.controller.SendRapidTriggerTurbo(config.RapidTrigger.Enabled, config.TurboEnabled())
 	a.flushSettings()
 
-	handleError("Profile lighting failed", a.applyLighting(config, config.Turbo))
+	handleError("Profile lighting failed", a.applyLighting(config, config.TurboEnabled()))
 }
 
 func (a *App) applyLighting(config *Config, turboBank bool) error {
+	if config.Light == nil {
+		return nil
+	}
 	light := profileLighting(config)
 	// Only custom color chunks carry the Turbo bank flag, never mode selection.
 	switch light.Sequence {
@@ -335,7 +364,7 @@ func (a *App) applyLighting(config *Config, turboBank bool) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 
-		if config.Turbo {
+		if config.TurboEnabled() {
 			DEBUG("Sending turbo custom color data (uniform, fill %02x%02x%02x)",
 				light.TurboDefaultColor[0], light.TurboDefaultColor[1], light.TurboDefaultColor[2])
 			a.controller.SendCustomColorData(
@@ -410,50 +439,6 @@ func (a *App) applyRemap(config *Config) error {
 	return nil
 }
 
-func (a *App) loadSetState() *Config {
-	path := filepath.Join(a.profilePath, ".state.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		model := a.controller.GetIdentity().KeyboardModel
-		return &Config{
-			Model:            model,
-			DefaultActuation: 2.0,
-			RapidTrigger: RapidTriggerSettings{
-				DefaultDownstroke: 2.0,
-				DefaultUpstroke:   2.0,
-			},
-			Light: LightSettings{
-				Enabled:    true,
-				Sequence:   driver.SEQUENCE_CUSTOM,
-				Brightness: 9,
-				Speed:      9,
-				Colors:     map[string]string{},
-			},
-			ActuationPoints: map[string]float32{},
-			RapidTriggers:   map[string][2]float32{},
-			Remap:           RemapSettings{},
-		}
-	}
-	var cfg Config
-	json.Unmarshal(data, &cfg)
-	if cfg.Light.Colors == nil {
-		cfg.Light.Colors = map[string]string{}
-	}
-	if cfg.ActuationPoints == nil {
-		cfg.ActuationPoints = map[string]float32{}
-	}
-	if cfg.RapidTriggers == nil {
-		cfg.RapidTriggers = map[string][2]float32{}
-	}
-	return &cfg
-}
-
-func (a *App) saveSetState(cfg *Config) {
-	path := filepath.Join(a.profilePath, ".state.json")
-	data, _ := json.MarshalIndent(cfg, "", "    ")
-	os.WriteFile(path, data, 0644)
-}
-
 func parseDistance(value string) float32 {
 	mm, err := strconv.ParseFloat(value, 32)
 	if err != nil || math.IsNaN(mm) || math.IsInf(mm, 0) || mm < 0 {
@@ -474,26 +459,28 @@ func (a *App) handleSet() {
 	values := args[2:]
 	model := a.controller.GetIdentity().KeyboardModel
 	state := a.loadSetState()
-	state.Model = model
 	precision := a.controller.GetIdentity().Precision
 
 	switch section {
 	case "turbo":
 		v := strings.ToLower(key) == "true" || key == "1"
-		state.Turbo = v
+		state.Turbo = &v
 		a.controller.SendRapidTriggerTurbo(a.controller.GetIdentity().RapidTrigger, v)
 		a.flushSettings()
 		color.HiGreen("Turbo = %v", v)
 
 	case "defaultActuation":
-		state.DefaultActuation = parseDistance(key)
-		b := precision.EncodeActuation(state.DefaultActuation)
+		b := precision.EncodeActuation(parseDistance(key))
+		state.DefaultActuation = float32(b) / float32(precision.Scale())
 		actuations, _, _ := prepareKeySettings(state, precision)
 		a.controller.LoadActuations(actuations)
 		a.flushSettings()
 		color.HiGreen("Default actuation = %.2fmm", float64(b)/float64(precision.Scale()))
 
 	case "light":
+		if state.Light == nil {
+			state.Light = &LightSettings{Enabled: true, Sequence: driver.SEQUENCE_CUSTOM, Brightness: 9, Speed: 9}
+		}
 		switch key {
 		case "colorIndex":
 			if len(values) < 1 {
@@ -555,6 +542,7 @@ func (a *App) handleSet() {
 				os.Exit(1)
 			}
 			state.Light.Sequence = v
+			state.Light.Enabled = v != driver.SEQUENCE_OFF
 			br := byte(state.Light.Brightness)
 			if br == 0 {
 				br = 9
@@ -690,6 +678,7 @@ func (a *App) handleSet() {
 		}
 
 	case "remap":
+		state.PreserveRemap = false
 		if len(values) < 1 {
 			color.HiRed("Usage: drunkdeer set remap <key> <action>")
 			os.Exit(1)

@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/2xxn/cli-drunkdeer/internal/drunkdeer"
 )
 
 // Keep preview scheduling responsive while a keyboard subprocess is running.
@@ -28,11 +31,15 @@ func newKeyboardWrites(debug bool) *keyboardWrites {
 
 func lightingSnapshot(profile *Profile) ([]byte, error) {
 	// Snapshot on the UI thread, before the next edit mutates the color map.
+	var light *LightProfile
+	if !profile.inheritedLight {
+		light = &profile.Light
+	}
 	return json.Marshal(struct {
-		Model string       `json:"model"`
-		Turbo bool         `json:"turbo"`
-		Light LightProfile `json:"light"`
-	}{profile.Model, profile.Turbo, profile.Light})
+		Model string        `json:"model"`
+		Turbo bool          `json:"turbo"`
+		Light *LightProfile `json:"light,omitempty"`
+	}{profile.Model, profile.Turbo, light})
 }
 
 func (w *keyboardWrites) syncTurbo(profile *Profile) error {
@@ -121,6 +128,9 @@ func (w *keyboardWrites) apply(profile *Profile, dir string) error {
 	}
 	defer os.Remove(tmpPath)
 	if err := w.run(nil, "load", tmpPath); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == drunkdeer.ExitStateSaveFailed {
+			return fmt.Errorf("Keyboard updated, but .state.json could not be saved. Check profile directory permissions and apply again before using CLI set")
+		}
 		return fmt.Errorf("Profile not fully applied. Check the terminal for details: %w", err)
 	}
 	return nil
