@@ -30,17 +30,18 @@ type DrunkDeerController struct {
 
 	debug atomic.Bool
 
-	mu          sync.Mutex
-	wg          sync.WaitGroup
-	packetWg    sync.WaitGroup
-	packetChan  chan DDPacket
-	packetQueue chan []byte
-	remapAck    chan struct{}
-	turboAck    chan []byte
-	tracking    chan []byte
-	readFailed  chan struct{}
-	readErr     error // published by closing readFailed
-	writeErr    error // reporter's first failure; read after packetWg.Wait
+	mu             sync.Mutex
+	wg             sync.WaitGroup
+	packetWg       sync.WaitGroup
+	packetChan     chan DDPacket
+	packetQueue    chan []byte
+	remapAck       chan struct{}
+	turboAck       chan []byte
+	performanceAck chan []byte
+	tracking       chan []byte
+	readFailed     chan struct{}
+	readErr        error // published by closing readFailed
+	writeErr       error // reporter's first failure; read after packetWg.Wait
 
 	Light *DDLight
 

@@ -5,17 +5,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"github.com/2xxn/cli-drunkdeer/internal/drunkdeer"
 )
 
 // Keep preview scheduling responsive while a keyboard subprocess is running.
 type keyboardWrites struct {
+	dispatch    func(func())
 	run         func([]byte, ...string) error
 	device      sync.Mutex
 	mu          sync.Mutex
@@ -24,9 +27,25 @@ type keyboardWrites struct {
 }
 
 func newKeyboardWrites(debug bool) *keyboardWrites {
-	return &keyboardWrites{run: func(input []byte, args ...string) error {
+	return &keyboardWrites{dispatch: fyne.Do, run: func(input []byte, args ...string) error {
 		return runKeyboardCommand(debug, input, args...)
 	}}
+}
+
+// Called on the UI thread, before later edits can mutate any shared maps.
+func (w *keyboardWrites) start(p *Profile, work func(*Profile) error, done func(error)) {
+	w.cancelPending()
+	snapshot := *p
+	snapshot.ActuationPoints = maps.Clone(p.ActuationPoints)
+	snapshot.RapidTriggers = maps.Clone(p.RapidTriggers)
+	snapshot.Light.Colors = maps.Clone(p.Light.Colors)
+	snapshot.Remap.Default = maps.Clone(p.Remap.Default)
+	snapshot.Remap.Fn = maps.Clone(p.Remap.Fn)
+	snapshot.Remap.Menu = maps.Clone(p.Remap.Menu)
+	go func() {
+		err := work(&snapshot)
+		w.dispatch(func() { done(err) })
+	}()
 }
 
 func lightingSnapshot(profile *Profile) ([]byte, error) {
@@ -43,7 +62,6 @@ func lightingSnapshot(profile *Profile) ([]byte, error) {
 }
 
 func (w *keyboardWrites) syncTurbo(profile *Profile) error {
-	w.cancelPending()
 	w.device.Lock()
 	defer w.device.Unlock()
 	data, err := lightingSnapshot(profile)
@@ -54,6 +72,10 @@ func (w *keyboardWrites) syncTurbo(profile *Profile) error {
 }
 
 func (w *keyboardWrites) preview(profile *Profile) {
+	w.previewAfter(profile, time.Second)
+}
+
+func (w *keyboardWrites) previewAfter(profile *Profile, delay time.Duration) {
 	data, err := lightingSnapshot(profile)
 	if err != nil {
 		log.Printf("Encoding lighting preview: %v", err)
@@ -67,7 +89,7 @@ func (w *keyboardWrites) preview(profile *Profile) {
 		w.previewDone = make(chan struct{})
 	}
 	var timer *time.Timer
-	timer = time.AfterFunc(time.Second, func() {
+	timer = time.AfterFunc(delay, func() {
 		w.device.Lock()
 		defer w.device.Unlock()
 
@@ -119,7 +141,6 @@ func (w *keyboardWrites) withTester(ctx context.Context, run func() error) error
 }
 
 func (w *keyboardWrites) apply(profile *Profile, dir string) error {
-	w.cancelPending()
 	w.device.Lock()
 	defer w.device.Unlock()
 	tmpPath := filepath.Join(dir, ".gui-apply.json")

@@ -232,16 +232,17 @@ func (d *DrunkDeerController) Close() error {
 
 func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 	controller := &DrunkDeerController{
-		device:      device,
-		identSig:    make(chan struct{}, 1),
-		remapAck:    make(chan struct{}, 1),
-		turboAck:    make(chan []byte, 1),
-		tracking:    make(chan []byte, 3),
-		readFailed:  make(chan struct{}),
-		packetChan:  make(chan DDPacket),
-		packetQueue: make(chan []byte, 10),
-		stop:        make(chan struct{}),
-		Light:       &DDLight{},
+		device:         device,
+		identSig:       make(chan struct{}, 1),
+		remapAck:       make(chan struct{}, 1),
+		turboAck:       make(chan []byte, 1),
+		performanceAck: make(chan []byte, 1),
+		tracking:       make(chan []byte, 3),
+		readFailed:     make(chan struct{}),
+		packetChan:     make(chan DDPacket),
+		packetQueue:    make(chan []byte, 10),
+		stop:           make(chan struct{}),
+		Light:          &DDLight{},
 	}
 
 	controller.actuations = make([]byte, LAYOUT_SIZE)
@@ -258,7 +259,7 @@ func NewDrunkDeerController(device *hid.Device) *DrunkDeerController {
 	go controller.drunkDeerMessageReceiver()
 
 	go controller.readReports(device.ReadWithTimeout)
-	go controller.drunkDeerReporter()
+	go controller.drunkDeerReporter(controller.sendReport)
 
 	return controller
 }
@@ -305,14 +306,17 @@ func (d *DrunkDeerController) readReports(read func([]byte, time.Duration) (int,
 	}
 }
 
-func (d *DrunkDeerController) drunkDeerReporter() {
+func (d *DrunkDeerController) drunkDeerReporter(send func([]byte) error) {
 	defer d.wg.Done()
 	for p := range d.packetQueue {
 		if d.writeErr == nil {
-			if p[0] == PACKET_TURBORT {
-				d.writeErr = d.sendTurboReport(p, d.sendReport, 2*time.Second)
-			} else {
-				d.writeErr = d.sendReport(p)
+			switch {
+			case p[0] == PACKET_TURBORT:
+				d.writeErr = d.sendTurboReport(p, send, 2*time.Second)
+			case p[0] == PACKET_MODIFYKEY && isPerformanceOp(p[1]):
+				d.writeErr = d.sendPerformanceReport(p, send, 2*time.Second)
+			default:
+				d.writeErr = send(p)
 			}
 		}
 		packetPool.Put(p)
@@ -405,7 +409,12 @@ func (d *DrunkDeerController) drunkDeerMessageReceiver() {
 			default:
 			}
 		case PACKET_MODIFYKEY:
-			d.Log("Modify key packet received: %x", p.Data)
+			if len(p.Data) >= 3 && isPerformanceOp(p.Data[0]) {
+				select {
+				case d.performanceAck <- p.Data:
+				default:
+				}
+			}
 		default:
 			d.Log("Unknown packet type: %x", p.Packet)
 			d.Log("Data: %x", p.Data)

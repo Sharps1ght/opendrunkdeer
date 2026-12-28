@@ -64,7 +64,8 @@ func TestApplyWaitsForActivePreviewAndCancelsPending(t *testing.T) {
 	w.preview(defaultProfile("G60"))
 	dir := t.TempDir()
 	done := make(chan error, 1)
-	go func() { done <- w.apply(&Profile{}, dir) }()
+	w.dispatch = func(f func()) { f() }
+	w.start(&Profile{}, func(p *Profile) error { return w.apply(p, dir) }, func(err error) { done <- err })
 	select {
 	case cmd := <-started:
 		t.Errorf("%s overlapped active preview", cmd)

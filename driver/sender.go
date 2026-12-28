@@ -104,6 +104,38 @@ func (d *DrunkDeerController) sendTurboReport(report []byte, send func([]byte) e
 	}
 }
 
+// Travel tracking also uses B6 (03), but returns B7 samples instead.
+func isPerformanceOp(op byte) bool {
+	return op == 0x01 || op == 0x04 || op == 0x05
+}
+
+func (d *DrunkDeerController) sendPerformanceReport(report []byte, send func([]byte) error, timeout time.Duration) error {
+	op, chunk := report[1], report[3]
+	select {
+	case <-d.performanceAck: // discard a reply predating this write
+	default:
+	}
+	start := time.Now()
+	if err := send(report); err != nil {
+		return fmt.Errorf("B6 op=%02x chunk=%d write: %w", op, chunk, err)
+	}
+	select {
+	case reply := <-d.performanceAck:
+		// The receiver strips the B6 command byte.
+		if reply[0] != op || reply[1] != report[2] || reply[2] != chunk {
+			return fmt.Errorf("B6 acknowledgment mismatch: expected %x, received %x", report[1:4], reply[:3])
+		}
+		d.Log("B6 acknowledged: op=%02x chunk=%d latency=%v", op, chunk, time.Since(start))
+		return nil
+	case <-d.readFailed:
+		return fmt.Errorf("B6 op=%02x chunk=%d: %w", op, chunk, d.readErr)
+	case <-d.stop:
+		return fmt.Errorf("controller closed while waiting for B6 op=%02x chunk=%d", op, chunk)
+	case <-time.After(timeout):
+		return fmt.Errorf("B6 op=%02x chunk=%d acknowledgment timed out", op, chunk)
+	}
+}
+
 func (d *DrunkDeerController) SendDownstrokes(row uint8, keys []byte) {
 	report := BuildModifyRowDownstroke(row, keys)
 	d.QueuePacket(report)

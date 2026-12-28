@@ -641,12 +641,33 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 	}
 
 	mismatch := initialMismatch
+	apply := fynetool.NewButton("Apply", nil)
+	var busy, closing, edited bool
+	var resetApplied *time.Timer
+	var previewDue time.Time
+	clearApplied := func() {
+		if resetApplied != nil {
+			resetApplied.Stop()
+			resetApplied = nil
+			apply.SetText("Apply")
+		}
+	}
+	markEdited := func() {
+		edited = true
+		clearApplied()
+	}
 	previewLighting := func() {
 		if syncingProfile || mismatch {
 			return
 		}
+		markEdited()
 		profile.inheritedLight = false
 		if canWriteKeyboard {
+			if busy {
+				// Wait for the confirmed Turbo bank, preserving the original debounce.
+				previewDue = time.Now().Add(time.Second)
+				return
+			}
 			if debug {
 				log.Printf("Lighting preview scheduled: Turbo=%t effect=%d brightness=%d", profile.Turbo, profile.lightingSequence(), profile.Light.Brightness)
 			}
@@ -656,6 +677,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 	kb := kbwidget.NewKeyboardWidget(model)
 	applyKeyboardColors(kb, profile, model)
 	refreshDetails := func() {
+		markEdited()
 		kb.SetKeyDetails(profile.keyDetails(precision))
 	}
 	refreshDetails()
@@ -1029,12 +1051,6 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		refreshRT()
 	})
 
-	apply := fynetool.NewButton("Apply", func() {
-		log.Printf("Applying profile %q", currentProfile)
-		if err := writes.apply(profile, dir); err != nil {
-			dialog.ShowError(err, w)
-		}
-	})
 	saveBtn := fynetool.NewButton("Save", func() {
 		if err := saveProfile(filepath.Join(dir, currentProfile+".json"), profile); err != nil {
 			log.Printf("Error saving profile: %v", err)
@@ -1054,9 +1070,17 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		connectionLabel.SetText(fmt.Sprintf("Connected: %s (editing %s)", detectedModel, model))
 	}
 	themeDropdown := newThemeDropdown(w)
-	closeBtn := fynetool.NewButton("Close", func() {
+	requestClose := func() {
+		closing = true
+		if busy {
+			apply.SetText("Closing…")
+			return
+		}
+		clearApplied()
 		w.Close()
-	})
+	}
+	w.SetCloseIntercept(requestClose)
+	closeBtn := fynetool.NewButton("Close", requestClose)
 	testBtn := fynetool.NewButton("Test keys", func() {
 		showKeyTester(w, profile, precision, canWriteKeyboard, writes)
 	})
@@ -1194,6 +1218,63 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		profileSelect.SetSelected(newNames[0])
 	})
 
+	// Only the worker touches the device. All control state, including the
+	// completion callback, stays on Fyne's UI thread.
+	startWrite := func(label string, work func(*Profile) error, finish func(error) error) {
+		clearApplied()
+		busy, edited = true, false
+		locked := []fyne.Disableable{apply, testBtn, turboCheck, profileSelect, deleteBtn}
+		for _, control := range locked {
+			control.Disable()
+		}
+		apply.SetText(label)
+		writes.start(profile, work, func(err error) {
+			busy = false
+			if closing {
+				if err != nil {
+					log.Printf("Keyboard write failed during close: %v", err)
+				}
+				w.Close()
+				return
+			}
+			for _, control := range locked {
+				control.Enable()
+			}
+			apply.SetText("Apply")
+			err = finish(err)
+			if !previewDue.IsZero() {
+				writes.previewAfter(profile, time.Until(previewDue))
+				previewDue = time.Time{}
+			}
+			if err != nil {
+				dialog.ShowError(err, w)
+			}
+		})
+	}
+	apply.OnTapped = func() {
+		if busy || closing || mismatch || !canWriteKeyboard {
+			return
+		}
+		log.Printf("Applying profile %q", currentProfile)
+		startWrite("Applying…", func(snapshot *Profile) error {
+			return writes.apply(snapshot, dir)
+		}, func(err error) error {
+			if err == nil && !edited {
+				apply.SetText("Applied ✓")
+				var timer *time.Timer
+				timer = time.AfterFunc(2*time.Second, func() {
+					fyne.Do(func() {
+						if resetApplied == timer {
+							clearApplied()
+						}
+					})
+				})
+				resetApplied = timer
+			}
+			return err
+		})
+	}
+
 	rtCheck = fynetool.NewCheck("Rapid Trigger", func(checked bool) {
 		profile.RapidTrigger.Enabled = checked
 		refreshRT()
@@ -1220,30 +1301,36 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 	}
 	turboHexWrapped := kbwidget.NewMinSizeWrap(turboHexEntry, fyne.NewSize(108, 38))
 
+	refreshTurbo := func() {
+		updateColorSelectState()
+		applyKeyboardColors(kb, profile, model)
+		updateColorBtnState()
+	}
 	turboCheck = fynetool.NewCheck("Turbo", func(checked bool) {
-		if syncingProfile || mismatch || profile.Turbo == checked {
+		if syncingProfile || mismatch || busy || closing || profile.Turbo == checked {
 			return
 		}
+		inherited := profile.inheritedTurbo
 		profile.Turbo = checked
+		profile.inheritedTurbo = false
+		refreshTurbo()
 		if debug {
 			log.Printf("Turbo checkbox: enabled=%t normal effect=%d active effect=%d", checked, profile.Light.Sequence, profile.lightingSequence())
 		}
 		if canWriteKeyboard {
-			if err := writes.syncTurbo(profile); err != nil {
-				if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == drunkdeer.ExitTurboLightingFailed {
-					dialog.ShowError(fmt.Errorf("Turbo changed, but the lighting update failed"), w)
-				} else {
-					profile.Turbo = !checked
-					turboCheck.SetChecked(profile.Turbo)
-					dialog.ShowError(fmt.Errorf("Keyboard did not confirm the Turbo change: %w", err), w)
-					return
+			startWrite("Switching…", writes.syncTurbo, func(err error) error {
+				if err == nil {
+					return nil
 				}
-			}
+				if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == drunkdeer.ExitTurboLightingFailed {
+					return fmt.Errorf("Turbo changed, but the lighting update failed")
+				}
+				profile.Turbo, profile.inheritedTurbo = !checked, inherited
+				turboCheck.SetChecked(profile.Turbo)
+				refreshTurbo()
+				return fmt.Errorf("Keyboard did not confirm the Turbo change: %w", err)
+			})
 		}
-		profile.inheritedTurbo = false
-		updateColorSelectState()
-		applyKeyboardColors(kb, profile, model)
-		updateColorBtnState()
 	})
 	turboCheck.SetChecked(profile.Turbo)
 
@@ -1320,6 +1407,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		kb.ClearSelection()
 
 		finishRemap := func() {
+			markEdited()
 			profile.PreserveRemap = false
 			mode := remapRadio.Selected
 			keys, names := buildRemapKeys(mode)

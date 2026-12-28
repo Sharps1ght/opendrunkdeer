@@ -73,7 +73,15 @@ The `light` section is optional. When it is absent, switching profiles keeps the
 
 Clicking **Turbo** immediately switches the keyboard's Turbo mode while preserving its current Rapid Trigger setting. After the keyboard confirms the switch, the GUI sends **Custom Light** with one hex color for the whole keyboard, or restores the previous effect when Turbo is turned off. Opening or selecting a profile does not switch Turbo. Use **Apply** to activate the selected profile's Turbo setting.
 
-Use **Apply** to send the full profile, including Turbo mode, actuation, Rapid Trigger and remaps. Both **Apply** and `load` wait for the performance settings to settle before switching modes, then read Turbo and Rapid Trigger back from the keyboard after all writes finish. If verification fails, the application reports an error and leaves `.state.json` unchanged. Use **Save** to keep edits in the profile JSON.
+**Apply** sends a snapshot of the current profile in the background. You can keep editing and use **Save** while the button shows **Applying…**. After a successful write, **Applied ✓** appears briefly if the editor still matches the snapshot. Click **Apply** again to send later edits. Lighting previews resume automatically after the write.
+
+Turbo switches also run in the background. During either operation, the GUI temporarily disables **Apply**, **Turbo**, **Test keys**, profile selection and deletion. If you close the window, the app waits for the write to finish.
+
+### Verifying keyboard writes
+
+OpenDrunkDeer waits for the keyboard to acknowledge each chunk of actuation, RT Down and RT Up settings before sending the next one. This prevents a slow write from being interrupted by the next group of settings. With `--debug`, a full profile application logs nine `B6 acknowledged` entries, including the operation, chunk number and response time.
+
+After all writes finish, **Apply** and `load` read back the Turbo and Rapid Trigger switches. The `Profile verified` message confirms these two switches; the keyboard does not provide independent readback of per-key distances. If an acknowledgment is missing or mismatched, or final verification fails, the app reports an error and leaves `.state.json` unchanged. The keyboard may already have accepted some changes.
 
 ### Official web driver profiles
 
