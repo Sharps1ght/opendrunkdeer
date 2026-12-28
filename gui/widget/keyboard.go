@@ -227,17 +227,32 @@ func (k *KeyboardWidget) SelectedKeys() []int {
 }
 
 func (k *KeyboardWidget) ClearSelection() {
-	k.selected = make(map[int]bool)
-	if k.onSelectionChanged != nil {
-		k.onSelectionChanged()
-	}
-	k.Refresh()
+	clear(k.selected)
+	k.selectionChanged()
 }
 
 func (k *KeyboardWidget) SelectKeys(keys []int) {
 	for _, v := range keys {
 		k.selected[v] = true
 	}
+	k.selectionChanged()
+}
+
+// ToggleKeys completes a partial selection or deselects a fully selected group.
+func (k *KeyboardWidget) ToggleKeys(keys []int) {
+	for _, v := range keys {
+		if !k.selected[v] {
+			k.SelectKeys(keys)
+			return
+		}
+	}
+	for _, v := range keys {
+		delete(k.selected, v)
+	}
+	k.selectionChanged()
+}
+
+func (k *KeyboardWidget) selectionChanged() {
 	if k.onSelectionChanged != nil {
 		k.onSelectionChanged()
 	}
@@ -274,15 +289,7 @@ func (k *KeyboardWidget) Tapped(ev *fyne.PointEvent) {
 	if v == -1 {
 		return
 	}
-	if k.selected[v] {
-		delete(k.selected, v)
-	} else {
-		k.selected[v] = true
-	}
-	if k.onSelectionChanged != nil {
-		k.onSelectionChanged()
-	}
-	k.Refresh()
+	k.ToggleKeys([]int{v})
 }
 
 func (k *KeyboardWidget) MouseIn(ev *desktop.MouseEvent) {

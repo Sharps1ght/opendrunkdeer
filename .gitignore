@@ -10,6 +10,7 @@ keyboardComm.js
 *.dylib
 nvim.log
 checklist.md
+/firmware.md
 *.7z
 
 # Test binary, built with `go test -c`

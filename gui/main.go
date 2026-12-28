@@ -571,6 +571,35 @@ func Run() {
 	w.ShowAndRun()
 }
 
+func keySelectionBar(kb *kbwidget.KeyboardWidget, model string) *fyne.Container {
+	var wasd, all, characters, numerals, functional []int
+	for _, row := range kbwidget.GetLayoutDef(model).Rows {
+		for _, key := range row {
+			all = append(all, key.Value)
+			name := key.Name
+			switch {
+			case len(name) == 1 && name[0] >= 'A' && name[0] <= 'Z':
+				characters = append(characters, key.Value)
+				if strings.Contains("WASD", name) {
+					wasd = append(wasd, key.Value)
+				}
+			case len(name) == 1 && name[0] >= '0' && name[0] <= '9':
+				numerals = append(numerals, key.Value)
+			case len(name) > 1: // Named controls, F-keys and UTF-8 arrows.
+				functional = append(functional, key.Value)
+			}
+		}
+	}
+	group := func(label string, keys []int) *fynetool.Button {
+		return fynetool.NewButton(label, func() { kb.ToggleKeys(keys) })
+	}
+	return container.NewHBox(
+		group("WASD", wasd), group("All keys", all), group("Characters", characters),
+		group("Numerals", numerals), group("Functional", functional),
+		layout.NewSpacer(), fynetool.NewButton("Clear", kb.ClearSelection),
+	)
+}
+
 func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity, modelOverride string, debug bool, writes *keyboardWrites) {
 	var detectedModel string
 	if identity != nil {
@@ -1549,13 +1578,7 @@ func setupWindow(w fyne.Window, dir string, identity *driver.DDKeyboardIdentity,
 		container.NewHBox(container.NewVBox(modelMismatchLabel, connectionLabel), themeDropdown),
 	)
 
-	kbCentered := container.NewCenter(
-		container.NewVBox(
-			layout.NewSpacer(),
-			kb,
-			layout.NewSpacer(),
-		),
-	)
+	kbCentered := container.NewCenter(container.NewVBox(keySelectionBar(kb, model), kb))
 
 	content := container.NewBorder(topBar, bottomBar, leftPanel, rightPanel, kbCentered)
 	w.SetContent(content)

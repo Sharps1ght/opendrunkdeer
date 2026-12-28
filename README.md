@@ -67,6 +67,8 @@ Hover over **Theme** in the upper-right corner to choose **System** (default), *
 
 Each key shows its actuation point in millimeters below the key name. With Rapid Trigger enabled, **RT Down** appears at the bottom left and **RT Up** at the bottom right. These are the current profile’s effective values, including overrides and firmware travel limits. They update as you edit, before you click **Apply**.
 
+Click or drag over keys to select them, or use **WASD**, **All keys**, **Characters** (A–Z), **Numerals** (0–9), or **Functional** (controls, modifiers, navigation and function keys). Clicking a group selects any missing keys. If the entire group is already selected, clicking it deselects just that group. **Clear** deselects everything.
+
 Opening the GUI displays the saved lighting without sending it to the keyboard. The keyboard previews lighting one second after selecting a profile with lighting or making a lighting edit. In **Custom Light**, select keys and use **Color...** to preview a color. **Cancel** restores their previous colors.
 
 The `light` section is optional. When it is absent, switching profiles keeps the lighting shown in the editor, and **Apply** or `load` sends no lighting commands. **Save** omits inherited lighting until you edit it. Explicit **Off** and effects such as **Rainbow** are saved settings even without a color value. The `turbo` setting is independent.
