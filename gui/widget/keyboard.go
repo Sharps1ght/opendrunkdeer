@@ -120,7 +120,7 @@ type KeyboardWidget struct {
 	defaultKeyColor    color.Color
 	customColors       map[int]color.Color
 	keyDetails         []KeyDetails
-	travel             map[int]string
+	travel             map[int]KeyTravel
 	idleTravel         string
 	onSelectionChanged func()
 	remapMode     string
@@ -187,8 +187,13 @@ func (k *KeyboardWidget) SetKeyDetails(details []KeyDetails) {
 	k.Refresh()
 }
 
+type KeyTravel struct {
+	Distance       string
+	CalculatedDown bool
+}
+
 // SetTravel switches the tester keyboard to a read-only live display.
-func (k *KeyboardWidget) SetTravel(values map[int]string, digits int) {
+func (k *KeyboardWidget) SetTravel(values map[int]KeyTravel, digits int) {
 	k.travel = values
 	k.idleTravel = strconv.FormatFloat(0, 'f', digits, 64)
 	k.Refresh()
@@ -458,8 +463,11 @@ func (k *KeyboardWidget) draw(w, h int) image.Image {
 				textCol = color.RGBA{0xff, 0xff, 0xff, 0xff}
 			}
 
-			travel := k.travel[key.Value]
-			if travel != "" {
+			sample := k.travel[key.Value]
+			travel := sample.Distance
+			if sample.CalculatedDown {
+				keyCol = color.RGBA{0x28, 0xb5, 0x42, 0xff}
+			} else if travel != "" {
 				keyCol = color.RGBA{0x00, 0x92, 0x89, 0xff}
 			}
 			drawRoundedRect(img, x, y, kw, kh, kr, keyCol, sel || hov)

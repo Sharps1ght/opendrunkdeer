@@ -35,6 +35,32 @@ func (d *DrunkDeerController) GetIdentityContext(ctx context.Context) *DDKeyboar
 	return d.identity.Load()
 }
 
+// RefreshIdentity requires exclusive use of the controller. A B5 reply
+// updates the cache too, so require a new A0 02 00 response.
+func (d *DrunkDeerController) RefreshIdentity() (*DDKeyboardIdentity, error) {
+	if err := d.Flush(); err != nil {
+		return nil, err
+	}
+	select {
+	case <-d.identSig:
+	default:
+	}
+	d.SendIdentity()
+	if err := d.Flush(); err != nil {
+		return nil, err
+	}
+	select {
+	case <-d.identSig:
+		return d.identity.Load(), nil
+	case <-d.readFailed:
+		return nil, d.readErr
+	case <-d.stop:
+		return nil, fmt.Errorf("controller closed during identity readback")
+	case <-time.After(2 * time.Second):
+		return nil, fmt.Errorf("identity readback timed out")
+	}
+}
+
 func (d *DrunkDeerController) ReadError() error {
 	select {
 	case <-d.readFailed:

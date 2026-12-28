@@ -45,6 +45,35 @@ func TestTurboSwitchPreservesOtherModes(t *testing.T) {
 	}
 }
 
+func TestRefreshIdentityIgnoresCachedModeAndStaleSignal(t *testing.T) {
+	d := &DrunkDeerController{
+		packetQueue: make(chan []byte),
+		packetChan:  make(chan DDPacket),
+		identSig:    make(chan struct{}, 1),
+	}
+	d.identity.Store(&DDKeyboardIdentity{RapidTrigger: false})
+	d.identSig <- struct{}{}
+	d.wg.Add(1)
+	go d.drunkDeerMessageReceiver()
+	go func() {
+		defer close(d.packetChan)
+		report := <-d.packetQueue
+		if !bytes.HasPrefix(report, []byte{0xa0, 2, 0}) || len(d.identSig) != 0 {
+			t.Error("expected a fresh identity request with no pending signal")
+		}
+		d.packetWg.Done()
+		data := make([]byte, 62)
+		copy(data, []byte{2, 0, 1, 0x0b, 3, 1, 20})
+		data[15] = 1
+		d.packetChan <- DDPacket{Packet: PACKET_IDENTITY, Data: data}
+	}()
+	id, err := d.RefreshIdentity()
+	d.wg.Wait()
+	if err != nil || id == nil || !id.RapidTrigger {
+		t.Fatalf("readback=%+v err=%v", id, err)
+	}
+}
+
 func TestTurboRejectsStaleAndMismatchedReplies(t *testing.T) {
 	d := &DrunkDeerController{turboAck: make(chan []byte, 1)}
 	report := BuildRapidTriggerTurbo(true, false)

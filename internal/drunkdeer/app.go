@@ -208,6 +208,18 @@ func (a *App) handleLoadProfile() {
 		handleError("Profile not fully applied", a.applyRemap(config))
 		DEBUG("applyRemap: %v", time.Since(t2))
 	}
+
+	// B5 can echo the requested modes even when the firmware retains the
+	// previous ones. Verify after all writes settle, before saving state.
+	time.Sleep(500 * time.Millisecond)
+	id, err := a.controller.RefreshIdentity()
+	handleError("Profile verification failed", err)
+	if id.Turbo != config.TurboEnabled() || id.RapidTrigger != config.RapidTrigger.Enabled {
+		handleError("Profile verification failed", fmt.Errorf("keyboard mode mismatch: requested Turbo=%t RT=%t, read Turbo=%t RT=%t",
+			config.TurboEnabled(), config.RapidTrigger.Enabled, id.Turbo, id.RapidTrigger))
+	}
+	DEBUG("Profile verified: Turbo=%t Rapid Trigger=%t", id.Turbo, id.RapidTrigger)
+
 	// Only the state snapshot inherits lighting. The profile itself must
 	// remain light-less through applySettings so no LED packets are sent.
 	if config.Light == nil && previous != nil {
@@ -340,6 +352,12 @@ func (a *App) applySettings(config *Config, actuations, downstrokes, upstrokes [
 	a.controller.LoadActuations(actuations)
 	a.controller.LoadDownstrokes(downstrokes)
 	a.controller.LoadUpstrokes(upstrokes)
+	a.flushSettings()
+
+	// G60 firmware 0.020 can still be processing the last B6 row after
+	// the write queue drains. Sending B5 too early loses mode changes.
+	DEBUG("Waiting 100ms for B6 settings to settle before B5")
+	time.Sleep(100 * time.Millisecond)
 	a.controller.SendRapidTriggerTurbo(config.RapidTrigger.Enabled, config.TurboEnabled())
 	a.flushSettings()
 

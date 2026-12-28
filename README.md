@@ -73,7 +73,7 @@ The `light` section is optional. When it is absent, switching profiles keeps the
 
 Clicking **Turbo** immediately switches the keyboard's Turbo mode while preserving its current Rapid Trigger setting. After the keyboard confirms the switch, the GUI sends **Custom Light** with one hex color for the whole keyboard, or restores the previous effect when Turbo is turned off. Opening or selecting a profile does not switch Turbo. Use **Apply** to activate the selected profile's Turbo setting.
 
-Use **Apply** to send the full profile, including Turbo mode, actuation, Rapid Trigger and remaps. Use **Save** to keep edits in the profile JSON.
+Use **Apply** to send the full profile, including Turbo mode, actuation, Rapid Trigger and remaps. Both **Apply** and `load` wait for the performance settings to settle before switching modes, then read Turbo and Rapid Trigger back from the keyboard after all writes finish. If verification fails, the application reports an error and leaves `.state.json` unchanged. Use **Save** to keep edits in the profile JSON.
 
 ### Official web driver profiles
 
@@ -90,9 +90,14 @@ After **Apply** or `drunkdeer load` completes successfully, `.state.json` record
 
 ### Testing keys
 
-Click **Test keys** to start a session. Each key keeps the same actuation and Rapid Trigger values as the editor, including unapplied edits. The yellow number below the settings shows travel in millimeters, including zero at rest. Only moving keys light up. The sidebar shows the last 200 timestamped presses and releases received by the focused window, ignoring automatic repeats.
+Click **Test keys** to start a session. The yellow number shows physical travel in millimeters, including zero at rest. **Teal** means the key has moved but is calculated as released. **Green** means it is calculated as pressed. With Rapid Trigger enabled, a key can switch between these colors without returning to rest.
 
-Travel is sampled separately from window events. A partial press can move a key without triggering it, and a remap can produce a different key name. Window events can come from any keyboard, even when hardware travel is unavailable.
+The sidebar keeps two independent histories, each with the latest 200 timestamped events:
+
+- **OS** shows presses and releases received by the focused window from any keyboard, ignoring automatic repeats. Remapped keys may appear under a different name.
+- **Calculated** estimates presses and releases from sampled travel and the editor's per-key settings, including unapplied edits. Rapid Trigger release is measured from the deepest position, and reactivation from the shallowest position since release. Samples can miss fast movements, so these estimates do not confirm firmware behavior.
+
+Switching histories does not change the key colors. Uncheck **Poll travel** to stop travel sampling and calculations while continuing to record OS events.
 
 **Pause** stops testing and keeps the results. Switching away from the app also pauses testing; click **Resume** to continue. **Clear** resets the history. **Stop testing** returns to the editor and discards the session. Events and travel samples stay in memory and are excluded from `debug.log`.
 

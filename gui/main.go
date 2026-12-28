@@ -214,7 +214,7 @@ func displayDigits(precision driver.Precision) int {
 	return 1
 }
 
-func (p *Profile) keyDetails(precision driver.Precision) []kbwidget.KeyDetails {
+func (p *Profile) keySettings(precision driver.Precision) ([]byte, []byte, []byte) {
 	cfg := drunkdeer.Config{
 		Model:            p.Model,
 		DefaultActuation: p.DefaultActuation,
@@ -222,7 +222,11 @@ func (p *Profile) keyDetails(precision driver.Precision) []kbwidget.KeyDetails {
 		ActuationPoints:  p.ActuationPoints,
 		RapidTriggers:    p.RapidTriggers,
 	}
-	act, down, up := cfg.EffectiveKeySettings(precision)
+	return cfg.EffectiveKeySettings(precision)
+}
+
+func (p *Profile) keyDetails(precision driver.Precision) []kbwidget.KeyDetails {
+	act, down, up := p.keySettings(precision)
 	digits, scale := displayDigits(precision), float64(precision.Scale())
 	mm := func(v byte) string {
 		return strconv.FormatFloat(float64(v)/scale, 'f', digits, 64)

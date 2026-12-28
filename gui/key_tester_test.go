@@ -11,6 +11,53 @@ import (
 	kbwidget "github.com/2xxn/cli-drunkdeer/gui/widget"
 )
 
+func TestPollingToggleKeepsWindowEvents(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	w := test.NewWindow(widget.NewLabel("Editor"))
+	defer w.Close()
+	w.Resize(fyne.NewSize(1700, 720))
+	// Hold the polling worker before it opens a device.
+	writes := &keyboardWrites{previewDone: make(chan struct{})}
+	showKeyTester(w, defaultProfile("G60"), driver.Precision{}, true, writes)
+	view := w.Content().(*keyTester)
+	var poll *widget.Check
+	var calculated *widget.Button
+	var find func(fyne.CanvasObject)
+	find = func(o fyne.CanvasObject) {
+		switch v := o.(type) {
+		case *fyne.Container:
+			for _, child := range v.Objects {
+				find(child)
+			}
+		case *kbwidget.MinSizeWrap:
+			find(v.Inner)
+		case *widget.Check:
+			poll = v
+		case *widget.Button:
+			if v.Text == "Calculated" {
+				calculated = v
+			}
+		}
+	}
+	find(view.view)
+	if poll == nil || !poll.Checked || calculated == nil {
+		t.Fatal("missing tester controls")
+	}
+	view.calculated = []string{"predicted"}
+	test.Tap(calculated)
+	key := &fyne.KeyEvent{Name: fyne.KeyW}
+	view.KeyDown(key)
+	if !view.showCalculated || len(view.visibleEvents()) != 1 || view.visibleEvents()[0] != "predicted" {
+		t.Fatal("OS event leaked into the calculated history")
+	}
+	test.Tap(poll)
+	view.KeyUp(key)
+	if poll.Checked || view.showCalculated || !view.active || len(view.visibleEvents()) != 2 || w.Canvas().Focused() != view {
+		t.Fatal("stopping polling interrupted OS events")
+	}
+}
+
 func TestKeyTesterSession(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
